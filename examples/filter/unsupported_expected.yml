@@ -1,0 +1,33 @@
+# What `unsupported.yml` compiles to with `--strip x-internal`.
+
+openapi: "3.1.0"
+info:
+  title: Unsupported markers
+tags:
+  - name: secret
+servers:
+  - url: https://example.com
+paths:
+  /widgets:
+    post:
+      callbacks:
+        created:
+          "{$request.body#/url}":
+            post:
+              responses: {}
+      responses:
+        200:
+          description: Created.
+          content: {}
+          links:
+            widget:
+              operationId: getWidget
+components:
+  securitySchemes:
+    login:
+      type: oauth2
+      flows:
+        implicit:
+          authorizationUrl: https://example.com/login
+          scopes:
+            x-internal: Internal access.

@@ -273,6 +273,64 @@ fn a_marker_on_a_part_that_cannot_be_removed_alone_is_an_error() {
 }
 
 #[test]
+fn a_marker_on_a_part_that_can_never_be_removed_is_an_error() {
+    let error = error_from(
+        "examples/filter/unsupported.yml",
+        &excluding(&["x-internal"]),
+    );
+    for part in [
+        "tags[0]",
+        "servers[0]",
+        r#"paths["/widgets"].post.callbacks.created["{$request.body#/url}"].post"#,
+        r#"paths["/widgets"].post.responses.200.links.widget"#,
+    ] {
+        let problem = format!(
+            "`{}` has `x-internal: true`, but `--exclude` cannot remove this part.",
+            part
+        );
+        assert!(
+            error.contains(&problem),
+            "missing {:?} in:\n{}",
+            problem,
+            error
+        );
+    }
+    assert!(error.contains("left 4 problem(s)"), "{}", error);
+}
+
+#[test]
+fn stripping_removes_the_key_from_parts_that_can_never_be_removed() {
+    assert_compiles_like(
+        "examples/filter/unsupported.yml",
+        &stripping(&["x-internal"]),
+        "examples/filter/unsupported_expected.yml",
+    );
+}
+
+#[test]
+fn a_part_named_like_a_keyword_is_still_checked_for_references() {
+    let error = error_from(
+        "examples/filter/keyword_names.yml",
+        &excluding(&["x-internal"]),
+    );
+    for part in [
+        r#"paths["/widgets"].get.responses.200.content["application/json"].schema"#,
+        "components.schemas.Open.properties.default",
+        "components.schemas.Open.properties.security.items",
+        "components.schemas.Open.properties.x-secret",
+        "components.interfaces.Widget.members.example.schema",
+    ] {
+        let problem = format!("`{}` refers to `components.schemas.Secret`", part);
+        assert!(
+            error.contains(&problem),
+            "missing {:?} in:\n{}",
+            problem,
+            error
+        );
+    }
+}
+
+#[test]
 fn an_x_key_on_a_member_that_no_flag_names_is_an_error() {
     for filter in [Filter::default(), excluding(&["x-audience=staff"])] {
         let error = error_from("examples/filter/split_spec.yml", &filter);

@@ -26,9 +26,30 @@ use super::{interface::INTERFACE_VARIANTS, ref_or::split_interface_ref, OpenApi}
 #[cfg(test)]
 mod tests;
 
-/// Keys whose values are data, not spec. We never look inside them for
-/// markers, and only look inside `examples` for `$ref`.
-const DATA_KEYS: &[&str] = &["example", "examples", "default", "enum", "const"];
+/// Keys whose values are data, not spec. We never look inside them for markers,
+/// and only look inside `examples` for `$ref`. `value` is the data of an Example
+/// Object.
+const DATA_KEYS: &[&str] =
+    &["const", "default", "enum", "example", "examples", "value"];
+
+/// Keys, other than `SCHEMA_MAP_KEYS`, whose value maps names that the author
+/// chose to parts. Such a name is never a keyword or a marker, whatever it is.
+const NAME_MAP_KEYS: &[&str] = &[
+    "callbacks",
+    "content",
+    "dependentRequired",
+    "encoding",
+    "headers",
+    "links",
+    "mapping",
+    "members",
+    "parameters",
+    "paths",
+    "responses",
+    "scopes",
+    "variables",
+    "webhooks",
+];
 
 /// Schema keywords whose value is a single schema that cannot be removed on its
 /// own.
@@ -96,9 +117,9 @@ pub struct Exclusion {
 }
 
 impl Exclusion {
-    /// Does `node` carry this marker?
-    fn matches(&self, node: &Value) -> bool {
-        node.get(&self.key.0) == Some(&self.value)
+    /// Does `part` carry this marker?
+    fn matches(&self, part: &Map<String, Value>) -> bool {
+        part.get(&self.key.0) == Some(&self.value)
     }
 }
 
@@ -164,7 +185,8 @@ impl Filter {
 
     /// The first exclusion marker on `node`, if any.
     fn exclusion(&self, node: &Value) -> Option<&Exclusion> {
-        self.exclude.iter().find(|e| e.matches(node))
+        let part = node.as_object()?;
+        self.exclude.iter().find(|e| e.matches(part))
     }
 }
 
@@ -186,6 +208,8 @@ impl OpenApi {
             problems: vec![],
         };
         walk.document(&mut filtered);
+        walk.check_unsupported(&filtered);
+        strip_keys(&mut filtered, &filter.strip);
         walk.check_references(&original, &filtered);
         walk.check_interfaces(&filtered);
         if !walk.problems.is_empty() {
@@ -280,6 +304,17 @@ impl Path {
         Some(value)
     }
 
+    /// Look up the value at this path, to change it.
+    fn lookup_mut<'a>(&self, mut value: &'a mut Value) -> Option<&'a mut Value> {
+        for segment in &self.0 {
+            value = match segment {
+                Segment::Key(k) => value.get_mut(k)?,
+                Segment::Index(i) => value.get_mut(i)?,
+            };
+        }
+        Some(value)
+    }
+
     /// Does this path start with `prefix`? Indices and keys that spell the same
     /// number match.
     fn starts_with(&self, prefix: &Path) -> bool {
@@ -350,15 +385,11 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
-    /// Remove the stripped keys from `node`. On an interface or a member,
-    /// which never appear in the output, remove every key a flag names.
-    fn strip(&self, node: &mut Value, every_named_key: bool) {
+    /// Remove every key a flag names from `node`, which is an interface or a
+    /// member. Those never appear in the output.
+    fn strip_named(&self, node: &mut Value) {
         if let Value::Object(map) = node {
-            let filter = self.filter;
-            map.retain(|key, _| {
-                !(filter.strip.iter().any(|s| s.0 == *key)
-                    || (every_named_key && filter.names(key)))
-            });
+            map.retain(|key, _| !self.filter.names(key));
         }
     }
 
@@ -376,13 +407,17 @@ impl Walk<'_> {
         }
     }
 
-    /// `node` cannot be removed on its own, so report a marker on it.
-    fn fixed(&mut self, path: &Path, node: &Value, instead: &str) {
-        if let Some(exclusion) = self.filter.exclusion(node) {
+    /// `node` cannot be removed on its own, so report each marker on it. Takes
+    /// the marker off, so that `check_unsupported` does not report it again.
+    fn fixed(&mut self, path: &Path, node: &mut Value, instead: &str) {
+        while let Some(exclusion) = self.filter.exclusion(node) {
             self.problems.push(format!(
                 "`{}` has `{}`, but it cannot be removed on its own. Put the marker on {} instead.",
                 path, exclusion, instead
             ));
+            if let Value::Object(map) = node {
+                map.remove(&exclusion.key.0);
+            }
         }
     }
 
@@ -501,7 +536,7 @@ impl Walk<'_> {
                     "parameters" => w.parameter(path, node),
                     "requestBodies" => w.request_body(path, node),
                     "headers" => w.header(path, node),
-                    _ => w.strip(node, false),
+                    _ => {}
                 }
             });
         }
@@ -509,7 +544,6 @@ impl Walk<'_> {
 
     /// Filter an operation.
     fn operation(&mut self, path: &Path, op: &mut Value) {
-        self.strip(op, false);
         self.retain_list(op, path, "parameters", false, |w, path, param| {
             w.parameter(path, param)
         });
@@ -523,7 +557,6 @@ impl Walk<'_> {
 
     /// Filter a parameter.
     fn parameter(&mut self, path: &Path, param: &mut Value) {
-        self.strip(param, false);
         self.visit_fixed(param, path, "schema", "the parameter", |w, path, schema| {
             w.schema(path, schema)
         });
@@ -532,13 +565,11 @@ impl Walk<'_> {
 
     /// Filter a request body.
     fn request_body(&mut self, path: &Path, body: &mut Value) {
-        self.strip(body, false);
         self.content(path, body);
     }
 
     /// Filter a response.
     fn response(&mut self, path: &Path, response: &mut Value) {
-        self.strip(response, false);
         self.content(path, response);
         self.retain_map(response, path, "headers", false, |w, path, header| {
             w.header(path, header)
@@ -547,7 +578,6 @@ impl Walk<'_> {
 
     /// Filter a header.
     fn header(&mut self, path: &Path, header: &mut Value) {
-        self.strip(header, false);
         self.visit_fixed(header, path, "schema", "the header", |w, path, schema| {
             w.schema(path, schema)
         });
@@ -561,7 +591,6 @@ impl Walk<'_> {
             for (name, media) in content.iter_mut() {
                 let media_path = path.key(name);
                 self.fixed(&media_path, media, "the operation, parameter or response");
-                self.strip(media, false);
                 self.visit_fixed(
                     media,
                     &media_path,
@@ -578,7 +607,6 @@ impl Walk<'_> {
         if !schema.is_object() {
             return;
         }
-        self.strip(schema, false);
         for key in SUBSCHEMA_KEYS {
             if schema.get(key).is_some_and(Value::is_object) {
                 self.visit_fixed(
@@ -615,7 +643,7 @@ impl Walk<'_> {
 
     /// Filter an interface.
     fn interface(&mut self, path: &Path, interface: &mut Value) {
-        self.strip(interface, true);
+        self.strip_named(interface);
         if interface.get("$includes").is_some() {
             // This is a JSON Merge Patch over another interface, so we exclude
             // a member by setting it to `null`.
@@ -650,15 +678,31 @@ impl Walk<'_> {
             }
         }
         self.retain_list(interface, path, "oneOf", true, |w, _, item| {
-            w.strip(item, true)
+            w.strip_named(item)
         });
     }
 
     /// Filter an interface member.
     fn member(&mut self, path: &Path, member: &mut Value) {
-        self.strip(member, true);
+        self.strip_named(member);
         self.visit_fixed(member, path, "schema", "the member", |w, path, schema| {
             w.schema(path, schema)
+        });
+    }
+
+    /// Report every marker that is left, which must be on a part that we do not
+    /// know how to remove.
+    fn check_unsupported(&mut self, filtered: &Value) {
+        let Walk {
+            filter, problems, ..
+        } = self;
+        visit_parts(filtered, &Path::default(), &mut |path, part| {
+            for exclusion in filter.exclude.iter().filter(|e| e.matches(part)) {
+                problems.push(format!(
+                    "`{}` has `{}`, but `--exclude` cannot remove this part. Remove the marker.",
+                    path, exclusion
+                ));
+            }
         });
     }
 
@@ -669,9 +713,7 @@ impl Walk<'_> {
 
     /// Report every kept reference to an excluded part.
     fn check_references(&mut self, original: &Value, filtered: &Value) {
-        let mut references = vec![];
-        collect_references(filtered, &Path::default(), &mut references);
-        for (from, target) in references {
+        for (from, target) in collect_references(filtered) {
             let target = resolve_interface_schema(original, target);
             if target.lookup(original).is_none() || target.lookup(filtered).is_some() {
                 continue;
@@ -828,75 +870,132 @@ fn resolve_interface_schema(original: &Value, target: Path) -> Path {
     target
 }
 
-/// Find every reference in `node`: `$ref`, `$interface`, `$includes`,
-/// discriminator mappings and security requirements. Each comes with the path
-/// of the part that holds it.
-fn collect_references(node: &Value, path: &Path, out: &mut Vec<(Path, Path)>) {
-    match node {
-        Value::Object(map) => {
-            for (key, value) in map {
-                let value_path = path.key(key);
-                match (key.as_str(), value) {
-                    // Extensions and data hold no references, except an
-                    // `examples` mapping of Example Objects.
-                    (k, _) if k.starts_with("x-") => {}
-                    ("examples", Value::Object(examples)) => {
-                        for (name, example) in examples {
-                            if let Some(target) = example
-                                .get("$ref")
-                                .and_then(Value::as_str)
-                                .and_then(ref_path)
-                            {
-                                out.push((value_path.key(name), target));
-                            }
-                        }
-                    }
-                    (k, _) if DATA_KEYS.contains(&k) => {}
-                    ("$ref", Value::String(target)) => {
-                        if let Some(target) = ref_path(target) {
-                            out.push((path.clone(), target));
-                        }
-                    }
-                    ("$interface" | "$includes", Value::String(target)) => {
-                        let (base, _) = split_interface_ref(target);
-                        out.push((path.clone(), component_path("interfaces", base)));
-                    }
-                    ("discriminator", Value::Object(discriminator)) => {
-                        if let Some(Value::Object(mapping)) =
-                            discriminator.get("mapping")
-                        {
-                            let mapping_at = value_path.key("mapping");
-                            for (name, target) in mapping {
-                                if let Some(target) =
-                                    target.as_str().and_then(mapping_path)
-                                {
-                                    out.push((mapping_at.key(name), target));
-                                }
-                            }
-                        }
-                    }
-                    ("security", Value::Array(requirements)) => {
-                        for (index, requirement) in requirements.iter().enumerate() {
-                            if let Value::Object(requirement) = requirement {
-                                for scheme in requirement.keys() {
-                                    out.push((
-                                        value_path.index(index),
-                                        component_path("securitySchemes", scheme),
-                                    ));
-                                }
-                            }
-                        }
-                    }
-                    _ => collect_references(value, &value_path, out),
+/// Call `visit` on `node`, which is at `path`, and on every part below it. A part
+/// is a mapping whose keys are keywords or `x-` keys, not names that the author
+/// chose. Skips data and the values of `x-` keys.
+fn visit_parts(
+    node: &Value,
+    path: &Path,
+    visit: &mut dyn FnMut(&Path, &Map<String, Value>),
+) {
+    let part = match node {
+        Value::Object(part) => part,
+        Value::Array(items) => {
+            for (index, item) in items.iter().enumerate() {
+                visit_parts(item, &path.index(index), visit);
+            }
+            return;
+        }
+        _ => return,
+    };
+    visit(path, part);
+    for (key, value) in part {
+        let key = key.as_str();
+        // The keys of a security requirement are names, and it has no parts.
+        if key.starts_with("x-") || key == "security" || DATA_KEYS.contains(&key) {
+            continue;
+        }
+        let value_path = path.key(key);
+        match value {
+            Value::Object(sections) if key == "components" => {
+                visit(&value_path, sections);
+                for (section, entries) in sections {
+                    visit_entries(entries, &value_path.key(section), visit);
                 }
             }
+            Value::Object(_)
+                if NAME_MAP_KEYS.contains(&key) || SCHEMA_MAP_KEYS.contains(&key) =>
+            {
+                visit_entries(value, &value_path, visit)
+            }
+            _ => visit_parts(value, &value_path, visit),
         }
-        Value::Array(list) => {
-            for (index, item) in list.iter().enumerate() {
-                collect_references(item, &path.index(index), out);
+    }
+}
+
+/// Call `visit_parts` on each value of `entries`, which maps names to parts.
+fn visit_entries(
+    entries: &Value,
+    path: &Path,
+    visit: &mut dyn FnMut(&Path, &Map<String, Value>),
+) {
+    for (name, entry) in entries.as_object().into_iter().flatten() {
+        visit_parts(entry, &path.key(name), visit);
+    }
+}
+
+/// Remove `keys` from every part of `doc`.
+fn strip_keys(doc: &mut Value, keys: &[MarkerKey]) {
+    let mut marked = vec![];
+    visit_parts(doc, &Path::default(), &mut |path, part| {
+        if keys.iter().any(|key| part.contains_key(&key.0)) {
+            marked.push(path.clone());
+        }
+    });
+    for path in marked {
+        if let Some(Value::Object(part)) = path.lookup_mut(doc) {
+            part.retain(|key, _| !keys.iter().any(|k| k.0 == *key));
+        }
+    }
+}
+
+/// Find every reference in `doc`. Each comes with the path of the part that
+/// holds it.
+fn collect_references(doc: &Value) -> Vec<(Path, Path)> {
+    let mut references = vec![];
+    visit_parts(doc, &Path::default(), &mut |path, part| {
+        part_references(path, part, &mut references)
+    });
+    references
+}
+
+/// Find the references that `part`, which is at `path`, holds itself: `$ref`,
+/// `$interface`, `$includes`, a discriminator mapping, security requirements and
+/// the `$ref`s of its `examples`.
+fn part_references(
+    path: &Path,
+    part: &Map<String, Value>,
+    out: &mut Vec<(Path, Path)>,
+) {
+    let text = |key: &str| part.get(key).and_then(Value::as_str);
+    if let Some(target) = text("$ref").and_then(ref_path) {
+        out.push((path.clone(), target));
+    }
+    for key in ["$interface", "$includes"] {
+        if let Some(target) = text(key) {
+            let (base, _) = split_interface_ref(target);
+            out.push((path.clone(), component_path("interfaces", base)));
+        }
+    }
+    if let Some(Value::Object(mapping)) =
+        part.get("discriminator").and_then(|d| d.get("mapping"))
+    {
+        let mapping_at = path.key("discriminator").key("mapping");
+        for (name, target) in mapping {
+            if let Some(target) = target.as_str().and_then(mapping_path) {
+                out.push((mapping_at.key(name), target));
             }
         }
-        _ => {}
+    }
+    if let Some(Value::Array(requirements)) = part.get("security") {
+        let security_at = path.key("security");
+        for (index, requirement) in requirements.iter().enumerate() {
+            for scheme in requirement.as_object().into_iter().flat_map(Map::keys) {
+                out.push((
+                    security_at.index(index),
+                    component_path("securitySchemes", scheme),
+                ));
+            }
+        }
+    }
+    if let Some(Value::Object(examples)) = part.get("examples") {
+        let examples_at = path.key("examples");
+        for (name, example) in examples {
+            let target = example.get("$ref").and_then(Value::as_str);
+            if let Some(target) = target.and_then(ref_path) {
+                out.push((examples_at.key(name), target));
+            }
+        }
     }
 }
 
@@ -909,9 +1008,7 @@ impl Uses {
     /// Find what every operation and component in `doc` uses.
     fn of(doc: &Value) -> Uses {
         let mut uses = BTreeMap::<Path, BTreeSet<Path>>::new();
-        let mut references = vec![];
-        collect_references(doc, &Path::default(), &mut references);
-        for (from, target) in references {
+        for (from, target) in collect_references(doc) {
             let user = match from.0.as_slice() {
                 [Segment::Key(p), item, method, ..] if p == "paths" => {
                     Some(Path(vec![
