@@ -37,7 +37,8 @@ struct Opt {
     use_nullable_for_merge_patch: bool,
 
     /// Remove every part marked with KEY, or with KEY=VALUE. VALUE defaults to
-    /// `true`. KEY must start with `x-`. May be repeated.
+    /// `true`. With KEY alone, any marker value except `true` and `false` is an
+    /// error. KEY must start with `x-`. May be repeated.
     #[structopt(long = "exclude", value_name = "KEY[=VALUE]", number_of_values = 1)]
     exclude: Vec<Exclusion>,
 

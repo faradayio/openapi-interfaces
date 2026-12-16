@@ -46,6 +46,11 @@ impl Exclusion {
     pub(super) fn matches(&self, part: &Map<String, Value>) -> bool {
         part.get(&self.key.0) == Some(&self.value)
     }
+
+    /// Is this `--exclude KEY`, or `--exclude KEY=true`, which means the same?
+    fn is_bare(&self) -> bool {
+        self.value == Value::Bool(true)
+    }
 }
 
 impl FromStr for Exclusion {
@@ -84,6 +89,47 @@ impl fmt::Display for Exclusion {
     }
 }
 
+/// A marker whose value no flag accepts, so we cannot tell whether the author
+/// wants to exclude the part.
+pub(super) struct BadMarker<'a> {
+    /// The marker key.
+    pub(super) key: &'a MarkerKey,
+    /// The value we found.
+    value: &'a Value,
+    /// The values that other `--exclude` flags name for this key.
+    named: Vec<&'a Value>,
+}
+
+impl fmt::Display for BadMarker<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "sets `{}` to ", self.key)?;
+        // Name the type, because `yes` and `"true"` are strings, which is not
+        // obvious to someone who wrote them.
+        match self.value {
+            Value::Null => write!(f, "null")?,
+            Value::Bool(value) => write!(f, "the boolean {}", value)?,
+            Value::Number(value) => write!(f, "the number {}", value)?,
+            Value::String(_) => write!(f, "the string {}", self.value)?,
+            Value::Array(_) => write!(f, "the list {}", self.value)?,
+            Value::Object(_) => write!(f, "the mapping {}", self.value)?,
+        }
+        write!(
+            f,
+            ", but `--exclude {}` accepts only `true` or `false`",
+            self.key
+        )?;
+        if !self.named.is_empty() {
+            let named = self
+                .named
+                .iter()
+                .map(|value| format!("`{}`", value))
+                .collect::<Vec<_>>();
+            write!(f, ", and other flags accept only {}", named.join(", "))?;
+        }
+        write!(f, ".")
+    }
+}
+
 /// Which markers to act on, and how.
 #[derive(Clone, Debug, Default)]
 pub struct Filter {
@@ -100,6 +146,32 @@ impl Filter {
     /// Does this filter do anything?
     pub fn is_empty(&self) -> bool {
         self.exclude.is_empty() && self.strip.is_empty()
+    }
+
+    /// Find each marker on `part` that a bare `--exclude KEY` names, and whose
+    /// value is neither a boolean nor a value that another flag names.
+    pub(super) fn bad_markers<'a>(
+        &'a self,
+        part: &'a Map<String, Value>,
+    ) -> Vec<BadMarker<'a>> {
+        let mut bad = Vec::<BadMarker<'a>>::new();
+        for Exclusion { key, .. } in self.exclude.iter().filter(|e| e.is_bare()) {
+            let value = match part.get(&key.0) {
+                Some(value) if !value.is_boolean() => value,
+                _ => continue,
+            };
+            let named = self
+                .exclude
+                .iter()
+                .filter(|e| e.key == *key && !e.value.is_boolean())
+                .map(|e| &e.value)
+                .collect::<Vec<_>>();
+            let is_repeated = bad.iter().any(|b| b.key == key);
+            if !named.contains(&value) && !is_repeated {
+                bad.push(BadMarker { key, value, named });
+            }
+        }
+        bad
     }
 
     /// Is `key` named by any flag?

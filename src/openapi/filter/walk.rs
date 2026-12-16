@@ -46,13 +46,29 @@ impl Walk<'_> {
         keep
     }
 
-    /// Should we keep `node`? If not, remember why. Reports each marker on a part
-    /// that cannot be removed.
+    /// Should we keep `node`? If not, remember why. Reports each marker that has a
+    /// bad value, or that is on a part that cannot be removed.
     fn keep(&mut self, on_marker: OnMarker, path: &Path, node: &Value) -> bool {
         let part = match node {
             Value::Object(part) => part,
             _ => return true,
         };
+        for bad in self.filter.bad_markers(part) {
+            let advice = match on_marker {
+                OnMarker::Remove(_) | OnMarker::SetNull => format!(
+                    "Write `{key}: true` to remove this part, or `{key}: false` to keep it.",
+                    key = bad.key
+                ),
+                OnMarker::MarkInstead(instead) => format!(
+                    "This part cannot be removed on its own. Put the marker on {} instead.",
+                    instead
+                ),
+                OnMarker::Unsupported => {
+                    "`--exclude` cannot remove this part. Remove the marker.".to_owned()
+                }
+            };
+            self.problems.push(format!("`{}` {} {}", path, bad, advice));
+        }
         for exclusion in self.filter.exclude.iter().filter(|e| e.matches(part)) {
             match on_marker {
                 OnMarker::Remove(_) | OnMarker::SetNull => {

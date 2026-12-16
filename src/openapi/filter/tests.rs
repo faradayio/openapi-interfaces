@@ -436,6 +436,185 @@ fn a_filter_that_matches_nothing_leaves_every_existing_example_unchanged() {
     }
 }
 
+/// Compile `split_spec.yml` with the marker on `role` changed to `marker`.
+fn compile_role_marker(
+    marker: &str,
+    filter: &Filter,
+) -> Result<(OpenApi, Vec<String>)> {
+    compile_edited(
+        "examples/filter/split_spec.yml",
+        "        role:\n          x-internal: true\n",
+        &format!("        role:\n          {}\n", marker),
+        filter,
+    )
+}
+
+#[test]
+fn a_bare_exclude_rejects_a_value_that_is_not_a_boolean() {
+    for (value, found) in [
+        (r#""true""#, r#"the string "true""#),
+        ("yes", r#"the string "yes""#),
+        ("1", "the number 1"),
+        ("null", "null"),
+        ("", "null"),
+        ("[true]", "the list [true]"),
+        ("{a: true}", r#"the mapping {"a":true}"#),
+    ] {
+        let error = error_message(compile_role_marker(
+            &format!("x-internal: {}", value),
+            &excluding(&["x-internal"]),
+        ));
+        assert_eq!(
+            error,
+            format!(
+                "filtering left 1 problem(s):\n  - `components.interfaces.Person.members.role` sets `x-internal` to {}, but `--exclude x-internal` accepts only `true` or `false`. Write `x-internal: true` to remove this part, or `x-internal: false` to keep it.",
+                found
+            )
+        );
+    }
+}
+
+#[test]
+fn a_bare_exclude_accepts_booleans() {
+    for (value, is_kept) in [
+        ("true", false),
+        ("True", false),
+        ("false", true),
+        ("False", true),
+    ] {
+        let (output, _) = compile_role_marker(
+            &format!("x-internal: {}", value),
+            &excluding(&["x-internal"]),
+        )
+        .unwrap();
+        let text = yaml(&output);
+        assert_eq!(text.contains("role:"), is_kept, "{}:\n{}", value, text);
+        assert!(!text.contains("x-internal"), "{}", text);
+    }
+}
+
+#[test]
+fn every_bad_marker_value_is_reported_at_once() {
+    let error = error_from(
+        "examples/filter/bad_values.yml",
+        &excluding(&["x-internal"]),
+    );
+    let parts = [
+        "tags[0]",
+        r#"paths["/widgets"].get"#,
+        r#"paths["/widgets"].get.parameters[0]"#,
+        r#"paths["/widgets"].get.parameters[1]"#,
+        r#"paths["/widgets"].get.responses.200.headers.X-Count"#,
+        r#"paths["/widgets"].get.responses.200.content["application/json"].schema"#,
+        r#"paths["/widgets"].get.responses.404"#,
+        "components.parameters.Offset",
+        "components.responses.Gone",
+        "components.headers.X-Trace",
+        "components.securitySchemes.dashboard",
+        "components.schemas.Name",
+        "components.schemas.Person.properties.name",
+        "components.schemas.Person.properties.age",
+        "components.schemas.Pet.oneOf[0]",
+        "components.schemas.Pet.allOf[0]",
+        "components.schemas.Pet.anyOf[0]",
+        "components.schemas.Pet.anyOf[1]",
+        "components.schemas.List.items",
+        "components.interfaces.Widget",
+        "components.interfaces.Widget.members.id",
+        "components.interfaces.Widget.members.size",
+        "components.interfaces.Widget.members.size.schema",
+        "components.interfaces.Widget.additionalMembers",
+        "components.interfaces.Derived.members.size",
+        "components.interfaces.Animal.oneOf[0]",
+        // From an included file.
+        "components.interfaces.Gadget.members.cost",
+    ];
+    for part in parts {
+        let problem = format!("  - `{}` sets `x-internal` to ", part);
+        assert!(
+            error.contains(&problem),
+            "missing {:?} in:\n{}",
+            problem,
+            error
+        );
+    }
+    for advice in [
+        "`--exclude` cannot remove this part. Remove the marker.",
+        "This part cannot be removed on its own. Put the marker on the enclosing property or schema instead.",
+        "This part cannot be removed on its own. Put the marker on the member instead.",
+    ] {
+        assert!(error.contains(advice), "missing {:?} in:\n{}", advice, error);
+    }
+    let header = format!("filtering left {} problem(s):", parts.len());
+    assert!(error.starts_with(&header), "{}", error);
+}
+
+#[test]
+fn stripping_alone_accepts_any_marker_value() {
+    let (output, _) = compile(
+        "examples/filter/bad_values.yml",
+        &stripping(&["x-internal"]),
+    )
+    .unwrap();
+    let text = yaml(&output);
+    assert!(!text.contains("x-internal"), "{}", text);
+    assert!(text.contains("cost:"), "{}", text);
+}
+
+#[test]
+fn excluding_a_named_value_keeps_a_part_with_any_other_value() {
+    for value in ["customer", "yes", "1", "null"] {
+        let (output, _) = compile_role_marker(
+            &format!("x-internal: {}", value),
+            &Filter {
+                strip: vec!["x-internal".parse().unwrap()],
+                ..excluding(&["x-internal=staff"])
+            },
+        )
+        .unwrap();
+        assert!(yaml(&output).contains("role:"), "{}", value);
+    }
+}
+
+#[test]
+fn bare_and_named_values_of_one_key_work_together() {
+    let filter = excluding(&["x-internal", "x-internal=staff", "x-internal=2"]);
+    for (value, is_kept) in [
+        ("true", false),
+        ("staff", false),
+        ("2", false),
+        ("false", true),
+    ] {
+        let (output, _) =
+            compile_role_marker(&format!("x-internal: {}", value), &filter).unwrap();
+        assert_eq!(yaml(&output).contains("role:"), is_kept, "{}", value);
+    }
+    let error = error_message(compile_role_marker("x-internal: customer", &filter));
+    assert!(
+        error.contains(r#"sets `x-internal` to the string "customer", but `--exclude x-internal` accepts only `true` or `false`, and other flags accept only `"staff"`, `2`."#),
+        "{}",
+        error
+    );
+}
+
+#[test]
+fn excluding_the_value_true_by_name_is_the_same_as_a_bare_exclude() {
+    let error = error_message(compile_role_marker(
+        "x-internal: yes",
+        &excluding(&["x-internal=true"]),
+    ));
+    assert!(error.contains(r#"to the string "yes""#), "{}", error);
+}
+
+#[test]
+fn a_bad_value_is_reported_even_when_another_marker_excludes_the_part() {
+    let error = error_message(compile_role_marker(
+        "x-internal: yes\n          x-stage: beta",
+        &excluding(&["x-stage=beta", "x-internal"]),
+    ));
+    assert!(error.contains(r#"to the string "yes""#), "{}", error);
+}
+
 #[test]
 fn marker_keys_must_start_with_x() {
     assert!("internal".parse::<MarkerKey>().is_err());

@@ -53,7 +53,7 @@ components:
       type: object
       required: [x-internal]
       example:
-        x-internal: true
+        x-internal: "true"
         zip: 00001
       examples:
         - x-internal: true
@@ -68,6 +68,8 @@ components:
             x-internal: true
           enum:
             - x-internal: true
+            - x-internal: "yes"
+            - x-internal: null
         flags:
           type: array
           items:

@@ -157,7 +157,9 @@ openapi-interfaces api.interfaces.yml --exclude x-audience=staff --exclude x-sta
 ```
 
 - `--exclude KEY[=VALUE]` removes every part that has `KEY: VALUE`. `VALUE` defaults to `true` and is read as YAML, so `beta` is a string and `2` is a number.
-- `--strip KEY` keeps every part and removes only `KEY`.
+- `--exclude KEY` accepts only the YAML booleans `true` and `false` as the value of `KEY`. `true` removes the part and `false` keeps it. Any other value, such as `"true"`, `yes`, `1` or `null`, is an error, so a mistyped value cannot publish a private part. `--exclude KEY=true` works the same way.
+- `--exclude KEY=VALUE` with any other `VALUE` does not check values. `--exclude x-audience=staff` keeps a part that has `x-audience: customer`. If you use `--exclude KEY` and `--exclude KEY=VALUE` with the same key, `KEY` can be `true`, `false` or a `VALUE` that you name.
+- `--strip KEY` keeps every part and removes only `KEY`. It accepts any value. Only a run with `--exclude KEY` finds a bad value, so always compile the public spec too when you check a source.
 - Both flags can be repeated, and they can name the same key: `--exclude x-stage=beta --strip x-stage` removes beta parts and the `x-stage` key from the rest.
 
 Filtering happens after `$includeFiles` is resolved, so markers in included files work the same way, and before interfaces are expanded, so an excluded member is absent from every variant.
@@ -166,7 +168,7 @@ A marker works on an operation, a component of any kind, an interface, an interf
 
 Both flags look for markers in every part of the spec, but never in data. Text inside `example`, `examples`, `default`, `enum` and `const`, inside the `parameters` and `requestBody` of a link, and inside the value of any `x-` key, is data and is never changed. A property, member or schema whose name is a marker key is not a marker. A marker on something that cannot be removed on its own, such as the `schema` of a member or the `items` of an array, is an error that says where to put it instead. A marker on a part that `--exclude` can never remove, such as a tag, a server, a callback or a link, is also an error. `--strip` removes its key from those parts too.
 
-Filtering fails, listing every problem at once, when a kept part refers to an excluded part through `$ref`, `$interface`, `$includes`, a discriminator `mapping`, `discriminatorMemberName` or a `security` requirement. When a kept component was used before filtering and only excluded parts used it, you get a warning that names it. Pass `--fail-on-unused` to make that an error.
+Filtering fails, listing every problem at once, when a marker has a bad value, or when a kept part refers to an excluded part through `$ref`, `$interface`, `$includes`, a discriminator `mapping`, `discriminatorMemberName` or a `security` requirement. When a kept component was used before filtering and only excluded parts used it, you get a warning that names it. Pass `--fail-on-unused` to make that an error.
 
 ### `x-` keys on interfaces and members
 

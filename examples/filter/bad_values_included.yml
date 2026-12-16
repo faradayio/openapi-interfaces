@@ -1,0 +1,11 @@
+# Included by `bad_values.yml`.
+
+openapi: "3.1.0"
+components:
+  interfaces:
+    Gadget:
+      members:
+        cost:
+          x-internal: "true"
+          schema:
+            type: number

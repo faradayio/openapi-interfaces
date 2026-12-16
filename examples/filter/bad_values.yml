@@ -1,0 +1,131 @@
+# A marker whose value is not a boolean, in every place that can have a marker.
+# Compiling with `--exclude x-internal` fails and names each one. Compiling with
+# `--strip x-internal` keeps every part.
+
+openapi: "3.1.0"
+info:
+  title: Bad marker values
+$includeFiles:
+  - "bad_values_included.yml"
+tags:
+  - name: widgets
+    x-internal: "true"
+paths:
+  /widgets:
+    get:
+      x-internal: "true"
+      parameters:
+        - name: limit
+          in: query
+          x-internal: yes
+          schema:
+            type: integer
+        - $ref: "#/components/parameters/Offset"
+          x-internal: 1
+      responses:
+        200:
+          description: A widget.
+          headers:
+            X-Count:
+              x-internal: on
+              schema:
+                type: integer
+          content:
+            application/json:
+              schema:
+                $interface: Widget
+                x-internal: "yes"
+        404:
+          description: Not found.
+          x-internal: null
+          content: {}
+components:
+  parameters:
+    Offset:
+      name: offset
+      in: query
+      x-internal: 0
+      schema:
+        type: integer
+  responses:
+    Gone:
+      description: Gone.
+      x-internal: [true]
+      content: {}
+  headers:
+    X-Trace:
+      x-internal: {value: true}
+      schema:
+        type: string
+  securitySchemes:
+    dashboard:
+      type: http
+      scheme: bearer
+      x-internal: "True"
+  schemas:
+    Name:
+      x-internal: ture
+      type: string
+    Person:
+      type: object
+      properties:
+        name:
+          $ref: "#/components/schemas/Name"
+          x-internal: null
+        age:
+          x-internal: "false"
+          type: integer
+    Pet:
+      oneOf:
+        - type: string
+          x-internal: one
+      allOf:
+        - type: string
+          x-internal: all
+      anyOf:
+        - type: string
+          x-internal: any
+        - $ref: "#/components/schemas/Name"
+          x-internal: ""
+    List:
+      type: array
+      items:
+        x-internal: 1.5
+        type: string
+  interfaces:
+    Widget:
+      x-internal: 2
+      members:
+        id:
+          required: true
+          x-internal: null
+          schema:
+            type: string
+        size:
+          x-internal: "true"
+          schema:
+            x-internal: "true"
+            type: integer
+      additionalMembers:
+        x-internal:
+        schema:
+          type: string
+    Derived:
+      $includes: Widget
+      members:
+        size:
+          x-internal: no
+          mutable: true
+    Cat:
+      discriminatorMemberName: kind
+      members:
+        kind:
+          required: true
+          initializable: true
+          schema:
+            type: string
+            const: cat
+    Animal:
+      oneOf:
+        - $interface: Cat
+          x-internal: "true"
