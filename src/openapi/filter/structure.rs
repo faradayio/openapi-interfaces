@@ -43,11 +43,9 @@ pub(super) enum Shape {
 /// What to do with a part that has an exclusion marker.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum OnMarker {
-    /// Remove the part.
-    Remove {
-        /// Keep the list or mapping that held the part, even if it is now empty.
-        keep_empty: bool,
-    },
+    /// Remove the part, and then do this if the list or mapping that held it is
+    /// empty.
+    Remove(IfEmptied),
     /// Replace the part with `null`, which removes it in a JSON Merge Patch.
     SetNull,
     /// Report that the part cannot be removed on its own, and say which part to
@@ -55,6 +53,15 @@ pub(super) enum OnMarker {
     MarkInstead(&'static str),
     /// Report that the part cannot be removed.
     Unsupported,
+}
+
+/// What to do with a list or mapping when we remove the last part in it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum IfEmptied {
+    /// Remove the list or mapping too.
+    RemoveHolder,
+    /// Keep it, with nothing in it.
+    KeepHolder,
 }
 
 /// What is at one key of a part.
@@ -97,8 +104,8 @@ pub(super) fn child(
     use OnMarker::*;
     use Shape::*;
 
-    const REMOVE: OnMarker = Remove { keep_empty: false };
-    const REMOVE_KEEP_EMPTY: OnMarker = Remove { keep_empty: true };
+    const REMOVE: OnMarker = Remove(IfEmptied::RemoveHolder);
+    const REMOVE_KEEP_HOLDER: OnMarker = Remove(IfEmptied::KeepHolder);
     const MARK_CONTENT_OWNER: OnMarker =
         MarkInstead("the operation, parameter or response");
     const MARK_ENCLOSING_SCHEMA: OnMarker =
@@ -125,7 +132,7 @@ pub(super) fn child(
 
         (Operation, "parameters") => (List, Parameter, REMOVE),
         (Operation, "requestBody") => (One, RequestBody, MarkInstead("the operation")),
-        (Operation, "responses") => (Map, Response, REMOVE_KEEP_EMPTY),
+        (Operation, "responses") => (Map, Response, REMOVE_KEEP_HOLDER),
 
         (Parameter, "schema") => (One, Schema, MarkInstead("the parameter")),
         (Header, "schema") => (One, Schema, MarkInstead("the header")),
@@ -139,7 +146,7 @@ pub(super) fn child(
             Schema,
             "$defs" | "dependentSchemas" | "patternProperties" | "properties",
         ) => (Map, Schema, REMOVE),
-        (Schema, "allOf" | "anyOf" | "oneOf") => (List, Schema, REMOVE_KEEP_EMPTY),
+        (Schema, "allOf" | "anyOf" | "oneOf") => (List, Schema, REMOVE_KEEP_HOLDER),
         (Schema, "prefixItems") => (List, Schema, MARK_ENCLOSING_SCHEMA),
         (
             Schema,
@@ -162,7 +169,7 @@ pub(super) fn child(
         }
         (Interface, "members") => (Map, Member, REMOVE),
         (Interface, "additionalMembers") => (One, Member, REMOVE),
-        (Interface, "oneOf") => (List, Other, REMOVE_KEEP_EMPTY),
+        (Interface, "oneOf") => (List, Other, REMOVE_KEEP_HOLDER),
         (Member, "schema") => (One, Schema, MarkInstead("the member")),
 
         // The `parameters` and `requestBody` of a link are data.

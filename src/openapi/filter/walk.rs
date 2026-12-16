@@ -5,7 +5,7 @@ use serde_json::{Map, Value};
 use super::{
     flags::Filter,
     path::Path,
-    structure::{child, Child, Kind, OnMarker, Shape},
+    structure::{child, Child, IfEmptied, Kind, OnMarker, Shape},
 };
 
 /// A part that was excluded, and the marker that excluded it.
@@ -55,7 +55,7 @@ impl Walk<'_> {
         };
         for exclusion in self.filter.exclude.iter().filter(|e| e.matches(part)) {
             match on_marker {
-                OnMarker::Remove { .. } | OnMarker::SetNull => {
+                OnMarker::Remove(_) | OnMarker::SetNull => {
                     self.excluded.push(Excluded {
                         path: path.clone(),
                         marker: exclusion.to_string(),
@@ -110,8 +110,9 @@ impl Walk<'_> {
                 // Not the shape we expect, so we know nothing about it.
                 (_, value) => !self.visit(Child::OTHER, &path, value),
             };
-            let keep_empty = child.on_marker == OnMarker::Remove { keep_empty: true };
-            if is_emptied && !keep_empty {
+            let keep_holder =
+                child.on_marker == OnMarker::Remove(IfEmptied::KeepHolder);
+            if is_emptied && !keep_holder {
                 part.remove(&key);
             }
         }
