@@ -90,7 +90,7 @@ impl OpenApi {
         if vers_req.matches(&api.openapi) {
             Ok(api)
         } else {
-            Err(format_err!("OpenAPI 3.x supported, found {}", &api.openapi))
+            Err(format_err!("OpenAPI 3.x supported, found {}", api.openapi))
         }
     }
 
