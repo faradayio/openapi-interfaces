@@ -31,7 +31,23 @@ paths:
                 first:
                   value:
                     x-internal: true
+          links:
+            next:
+              operationId: getSettings
+              parameters:
+                mode:
+                  x-internal: true
+              requestBody:
+                x-internal: true
 components:
+  x-data:
+    entry:
+      x-internal: true
+  links:
+    Again:
+      operationId: getSettings
+      requestBody:
+        x-internal: true
   schemas:
     Settings:
       type: object

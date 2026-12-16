@@ -40,7 +40,6 @@ const NAME_MAP_KEYS: &[&str] = &[
     "dependentRequired",
     "encoding",
     "headers",
-    "links",
     "mapping",
     "members",
     "parameters",
@@ -531,8 +530,9 @@ impl Walk<'_> {
 
     /// Filter `components`. Any component in any section may be excluded.
     fn components(&mut self, path: &Path, components: &mut Value) {
-        for section in keys_of(components) {
-            self.retain_map(components, path, &section, false, |w, path, node| {
+        let sections = keys_of(components);
+        for section in sections.iter().filter(|s| !s.starts_with("x-")) {
+            self.retain_map(components, path, section, false, |w, path, node| {
                 match section.as_str() {
                     "schemas" => w.schema(path, node),
                     "interfaces" => w.interface(path, node),
@@ -904,9 +904,15 @@ fn visit_parts(
             Value::Object(sections) if key == "components" => {
                 visit(&value_path, sections);
                 for (section, entries) in sections {
-                    visit_entries(entries, &value_path.key(section), visit);
+                    let section_path = value_path.key(section);
+                    match section.as_str() {
+                        s if s.starts_with("x-") => {}
+                        "links" => visit_links(entries, &section_path, visit),
+                        _ => visit_entries(entries, &section_path, visit),
+                    }
                 }
             }
+            _ if key == "links" => visit_links(value, &value_path, visit),
             Value::Object(_)
                 if NAME_MAP_KEYS.contains(&key) || SCHEMA_MAP_KEYS.contains(&key) =>
             {
@@ -925,6 +931,24 @@ fn visit_entries(
 ) {
     for (name, entry) in entries.as_object().into_iter().flatten() {
         visit_parts(entry, &path.key(name), visit);
+    }
+}
+
+/// Call `visit` on each link in `links`, which maps names to links, and on its
+/// `server`. The `parameters` and `requestBody` of a link are data.
+fn visit_links(
+    links: &Value,
+    path: &Path,
+    visit: &mut dyn FnMut(&Path, &Map<String, Value>),
+) {
+    for (name, link) in links.as_object().into_iter().flatten() {
+        let link_path = path.key(name);
+        if let Value::Object(link) = link {
+            visit(&link_path, link);
+            if let Some(server) = link.get("server") {
+                visit_parts(server, &link_path.key("server"), visit);
+            }
+        }
     }
 }
 
