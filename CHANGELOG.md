@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Changed
+
+- A command-line usage error, such as an unknown flag, now exits with 2 instead of 1. An error in the input file still exits with 1. The text of `--help` and of usage errors is also different, because the command line now uses `clap` 4 instead of `structopt`.
+
 ## 0.4.0 - 2022-06-13
 
 ### Changed
