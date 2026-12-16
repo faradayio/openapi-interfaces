@@ -7,9 +7,12 @@
 //! - `--strip KEY` keeps every part and removes only `KEY`.
 //!
 //! We filter after `$includeFiles` is resolved and before interfaces are
-//! expanded. We work on an untyped copy of the merged document, but we only
-//! look for markers where the OpenAPI document structure allows a part to be
-//! removed, so text inside examples and properties with marker-like names are
+//! expanded. We work on an untyped copy of the merged document.
+//!
+//! `Walk` removes marked parts where the OpenAPI document structure allows it.
+//! `visit_parts` finds every part, so that we can report a marker that `Walk`
+//! cannot act on, strip keys and collect references. Both follow the document
+//! structure, so text inside examples and properties with marker-like names are
 //! never treated as markers.
 
 use std::{
