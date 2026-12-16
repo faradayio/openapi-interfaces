@@ -1,0 +1,19 @@
+# Markers in included files work the same way. Compile with
+# `--exclude x-internal`. Compare with `../include_files_expected.yml`.
+
+openapi: "3.1.0"
+info:
+  title: Included files
+$includeFiles:
+  - "paths.yml"
+  - "components.yml"
+paths: {}
+components:
+  interfaces:
+    Widget:
+      members:
+        name:
+          required: true
+          mutable: true
+          schema:
+            type: string

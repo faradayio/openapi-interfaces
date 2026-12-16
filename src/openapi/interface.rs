@@ -16,7 +16,9 @@ use topological_sort::TopologicalSort;
 use crate::openapi::{
     ref_or::RefOr,
     schema::{AdditionalProperties, BasicSchema, PrimitiveSchema, Type},
-    serde_helpers::{default_as_true, deserialize_enum_helper},
+    serde_helpers::{
+        default_as_true, deserialize_enum_helper, Extensions, KnownFields,
+    },
 };
 
 use super::{
@@ -159,6 +161,79 @@ impl Interfaces {
     }
 }
 
+impl Interfaces {
+    /// Fail if any interface or member still has an `x-` key.
+    ///
+    /// Interfaces and members are not in the output, so an `x-` key on one has
+    /// nowhere to go. It must be a marker that `--exclude` or `--strip` names,
+    /// and filtering removes those. Anything left is an error, so that a
+    /// misspelled marker such as `x-interal` is not silently ignored.
+    fn check_no_extensions(&self) -> Result<()> {
+        let mut problems = vec![];
+        let mut report = |path: String, key: &str| {
+            problems.push(format!(
+                "`{path}` has `{key}`, but no `--exclude` or `--strip` flag names it. Add `--strip {key}` or `--exclude {key}`, or remove it."
+            ))
+        };
+        for (name, interface) in &self.0 {
+            let path = format!("components.interfaces.{}", name);
+            let member_path = |member: &str| format!("{}.members.{}", path, member);
+            match interface {
+                Interface::Basic(basic) => {
+                    basic
+                        .extensions
+                        .keys()
+                        .for_each(|k| report(path.clone(), k));
+                    for (member_name, member) in &basic.members {
+                        member
+                            .extensions
+                            .keys()
+                            .for_each(|k| report(member_path(member_name), k));
+                    }
+                    if let Some(member) = &basic.additional_members {
+                        member.extensions.keys().for_each(|k| {
+                            report(format!("{}.additionalMembers", path), k)
+                        });
+                    }
+                }
+                Interface::OneOf(one_of) => {
+                    one_of
+                        .extensions
+                        .keys()
+                        .for_each(|k| report(path.clone(), k));
+                }
+                Interface::Includes(includes) => {
+                    let extension_keys = |map: &Map<String, Value>| {
+                        map.keys()
+                            .filter(|k| k.starts_with("x-"))
+                            .cloned()
+                            .collect::<Vec<_>>()
+                    };
+                    for k in extension_keys(&includes.merge_patch) {
+                        report(path.clone(), &k);
+                    }
+                    if let Some(Value::Object(members)) =
+                        includes.merge_patch.get("members")
+                    {
+                        for (member_name, member) in members {
+                            if let Value::Object(member) = member {
+                                for k in extension_keys(member) {
+                                    report(member_path(member_name), &k);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if problems.is_empty() {
+            Ok(())
+        } else {
+            Err(format_err!("{}", problems.join("\n")))
+        }
+    }
+}
+
 // Pretend that we're a basically a smart pointer to the underlying `BTreeMap`,
 // so that we can be treated as such.
 impl Deref for Interfaces {
@@ -181,6 +256,8 @@ impl Transpile for Interfaces {
     type Output = BTreeMap<String, Schema>;
 
     fn transpile(&self, scope: &Scope) -> anyhow::Result<Self::Output> {
+        self.check_no_extensions()?;
+
         // Expand `$include` and get a map of interfaces we need to generate
         // schemas for.
         let interfaces = self.expand_includes_interfaces()?;
@@ -354,7 +431,7 @@ pub struct IncludesInterface {
 /// schemas, this really _is_ an interface schema, and not actually a set of
 /// complex validation rules.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct BasicInterface {
     /// Should we include this interface in the generated output?
     ///
@@ -399,6 +476,22 @@ pub struct BasicInterface {
     /// TODO: We'll need multiple versions for different variants, sadly.
     #[serde(default)]
     example: Option<Value>,
+
+    /// `x-` keys. Any other unknown key is an error.
+    #[serde(flatten)]
+    extensions: Extensions<BasicInterface>,
+}
+
+impl KnownFields for BasicInterface {
+    const FIELDS: &'static [&'static str] = &[
+        "emit",
+        "members",
+        "additionalMembers",
+        "discriminatorMemberName",
+        "description",
+        "title",
+        "example",
+    ];
 }
 
 impl TranspileInterface for BasicInterface {
@@ -542,7 +635,7 @@ impl TranspileInterface for BasicInterface {
 /// A member of an interface. Analogous to a property, but with more metadata
 /// and a few restrictions.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct Member {
     /// Is this member normally required to be present?
     #[serde(default)]
@@ -559,6 +652,15 @@ pub struct Member {
 
     /// A regular JSON Schema for this member.
     schema: Schema,
+
+    /// `x-` keys. Any other unknown key is an error.
+    #[serde(flatten)]
+    extensions: Extensions<Member>,
+}
+
+impl KnownFields for Member {
+    const FIELDS: &'static [&'static str] =
+        &["required", "mutable", "initializable", "schema"];
 }
 
 impl Member {
@@ -627,7 +729,7 @@ impl Member {
 
 /// An interface which specifies a discriminated type union.
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct OneOfInterface {
     /// A description of this type.
     #[serde(default)]
@@ -641,6 +743,14 @@ pub struct OneOfInterface {
 
     /// Allowable types that can be used for this interface.
     one_of: Vec<InterfaceRef>,
+
+    /// `x-` keys. Any other unknown key is an error.
+    #[serde(flatten)]
+    extensions: Extensions<OneOfInterface>,
+}
+
+impl KnownFields for OneOfInterface {
+    const FIELDS: &'static [&'static str] = &["description", "title", "oneOf"];
 }
 
 impl TranspileInterface for OneOfInterface {

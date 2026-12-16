@@ -1,0 +1,21 @@
+openapi: "3.1.0"
+paths:
+  /widgets:
+    get:
+      responses:
+        200:
+          description: A widget.
+          content:
+            application/json:
+              schema:
+                $interface: "Widget"
+  /audits:
+    get:
+      x-internal: true
+      responses:
+        200:
+          description: An audit.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Audit"

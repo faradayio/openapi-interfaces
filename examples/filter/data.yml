@@ -1,0 +1,71 @@
+# Marker text inside data is data, and a property, member or schema named like
+# a marker is not a marker. Compiling with `--exclude x-internal` or
+# `--strip x-internal` gives the same output as compiling with neither.
+
+openapi: "3.1.0"
+info:
+  title: Data
+paths:
+  /settings:
+    get:
+      x-code-samples:
+        - x-internal: true
+          lang: shell
+      parameters:
+        - name: mode
+          in: query
+          example:
+            x-internal: true
+          schema:
+            type: string
+      responses:
+        200:
+          description: The settings.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Settings"
+              example:
+                x-internal: true
+              examples:
+                first:
+                  value:
+                    x-internal: true
+components:
+  schemas:
+    Settings:
+      type: object
+      required: [x-internal]
+      example:
+        x-internal: true
+        zip: 00001
+      examples:
+        - x-internal: true
+      default:
+        x-internal: true
+      properties:
+        x-internal:
+          type: boolean
+        mode:
+          type: object
+          const:
+            x-internal: true
+          enum:
+            - x-internal: true
+        flags:
+          type: array
+          items:
+            type: object
+          default:
+            - x-internal: true
+    x-internal:
+      type: string
+  interfaces:
+    Flags:
+      members:
+        x-internal:
+          required: true
+          schema:
+            type: boolean
+      example:
+        x-internal: true

@@ -1,0 +1,20 @@
+openapi: "3.1.0"
+components:
+  schemas:
+    Audit:
+      x-internal: true
+      type: object
+      properties:
+        by:
+          type: string
+  interfaces:
+    Gadget:
+      members:
+        size:
+          required: true
+          schema:
+            type: number
+        cost:
+          x-internal: true
+          schema:
+            type: number

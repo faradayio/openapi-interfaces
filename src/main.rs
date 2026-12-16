@@ -13,7 +13,10 @@ use structopt::StructOpt;
 mod openapi;
 mod parse_error;
 
-use openapi::{OpenApi, Scope, Transpile};
+use openapi::{
+    filter::{Exclusion, Filter, MarkerKey},
+    OpenApi, Scope, Transpile,
+};
 
 use crate::openapi::included_files::resolve_included_files;
 
@@ -32,6 +35,21 @@ struct Opt {
     /// true` and set `openapi: "3.0.0"` in the output.
     #[structopt(long = "use-nullable-for-merge-patch", alias = "avoid-type-null")]
     use_nullable_for_merge_patch: bool,
+
+    /// Remove every part marked with KEY, or with KEY=VALUE. VALUE defaults to
+    /// `true`. KEY must start with `x-`. May be repeated.
+    #[structopt(long = "exclude", value_name = "KEY[=VALUE]", number_of_values = 1)]
+    exclude: Vec<Exclusion>,
+
+    /// Keep every part marked with KEY, and remove only the KEY. KEY must start
+    /// with `x-`. May be repeated.
+    #[structopt(long = "strip", value_name = "KEY", number_of_values = 1)]
+    strip: Vec<MarkerKey>,
+
+    /// Fail, instead of warning, when a kept component was used only by parts
+    /// that `--exclude` removed.
+    #[structopt(long = "fail-on-unused")]
+    fail_on_unused: bool,
 }
 
 /// Main entry point. Really just a wrapper for `run` which sets up logging and
@@ -63,6 +81,14 @@ fn run(opt: &Opt) -> Result<()> {
     trace!("Parsed: {:#?}", openapi);
     resolve_included_files(&mut openapi, &opt.input)?;
     trace!("With includes: {:#?}", openapi);
+    let filter = Filter {
+        exclude: opt.exclude.clone(),
+        strip: opt.strip.clone(),
+        fail_on_unused: opt.fail_on_unused,
+    };
+    for warning in openapi.apply_filter(&filter)? {
+        eprintln!("WARNING: {}", warning);
+    }
     let transpiled = openapi.transpile(&scope)?;
     if let Some(output_path) = &opt.output {
         let mut out = File::create(output_path)

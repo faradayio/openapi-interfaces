@@ -1,0 +1,54 @@
+# Two markers in one run. Compile with
+# `--exclude x-audience=staff --exclude x-stage=beta`. Compare with
+# `two_markers_expected.yml`.
+
+openapi: "3.1.0"
+info:
+  title: Two markers
+paths:
+  /reports:
+    get:
+      x-audience: partner
+      x-stage: ga
+      responses:
+        200:
+          description: A report.
+          content:
+            application/json:
+              schema:
+                $interface: "Report"
+    post:
+      x-audience: staff
+      responses:
+        201:
+          description: Created.
+          content: {}
+  /previews:
+    get:
+      x-stage: beta
+      responses:
+        200:
+          description: A preview.
+          content: {}
+components:
+  interfaces:
+    Report:
+      members:
+        title:
+          required: true
+          schema:
+            type: string
+        cost:
+          x-audience: staff
+          schema:
+            type: number
+        forecast:
+          x-stage: beta
+          schema:
+            type: number
+        # A marker named by a flag is never in the output of an interface or
+        # a member, even when its value does not exclude it.
+        summary:
+          x-audience: partner
+          schema:
+            type: string

@@ -1,0 +1,28 @@
+# `two_markers.yml` with the excluded parts deleted by hand.
+
+openapi: "3.1.0"
+info:
+  title: Two markers
+paths:
+  /reports:
+    get:
+      x-audience: partner
+      x-stage: ga
+      responses:
+        200:
+          description: A report.
+          content:
+            application/json:
+              schema:
+                $interface: "Report"
+components:
+  interfaces:
+    Report:
+      members:
+        title:
+          required: true
+          schema:
+            type: string
+        summary:
+          schema:
+            type: string

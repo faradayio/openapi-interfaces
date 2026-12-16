@@ -121,3 +121,55 @@ Possible options are:
 - `Widget#Put`: The type passed to a `PUT` request. May also be used as the base type for applying `#MergePatch` values.
 - `Widget#MergePatch`: A [JSON Merge Patch](https://datatracker.ietf.org/doc/html/rfc7396) schema that can be passed to `PATCH`.
 - `Widget#SameAsInterface`: **May only be used inside `components.interfaces`.** This is a shortcut value that says "When generating a `#Get` interface, include `$ref: "components.schemas.Widget`. When generating a `#Post` interface, include `$ref: "components.schemas.WidgetPost`." In other words, use the same variant selector as the containing interface. Useful for when compound types are sent over the wire.
+
+## Compiling one source into several specs
+
+You can mark parts of a spec and compile the same source into several specs, for example a public spec and an internal one. You choose the marker keys. They must start with `x-`.
+
+```yaml
+paths:
+  /members:
+    get:
+      x-internal: true # This operation is not in the public spec.
+      # ...
+components:
+  interfaces:
+    Account:
+      members:
+        name:
+          required: true
+          schema:
+            type: string
+        plan:
+          x-internal: true # Not in Account, AccountPost, AccountPut or AccountMergePatch.
+          required: true
+          schema:
+            type: string
+```
+
+```sh
+# Public: remove everything marked `x-internal: true`.
+openapi-interfaces api.interfaces.yml --exclude x-internal -o api.yml
+# Internal: keep everything, and remove only the marker.
+openapi-interfaces api.interfaces.yml --strip x-internal -o api.internal.yml
+# Two markers at once. `--exclude KEY=VALUE` matches that value.
+openapi-interfaces api.interfaces.yml --exclude x-audience=staff --exclude x-stage=beta -o partner.yml
+```
+
+- `--exclude KEY[=VALUE]` removes every part that has `KEY: VALUE`. `VALUE` defaults to `true` and is read as YAML, so `beta` is a string and `2` is a number.
+- `--strip KEY` keeps every part and removes only `KEY`.
+- Both flags can be repeated, and they can name the same key: `--exclude x-stage=beta --strip x-stage` removes beta parts and the `x-stage` key from the rest.
+
+Filtering happens after `$includeFiles` is resolved, so markers in included files work the same way, and before interfaces are expanded, so an excluded member is absent from every variant.
+
+A marker works on an operation, a component of any kind, an interface, an interface member, a schema property, a `oneOf`, `allOf` or `anyOf` item, a parameter, a response and a header, including beside `$ref` or `$interface`. Excluding a property also removes it from its schema's `required` list. Excluding every operation on a path removes the path. Excluding a member in an interface that uses `$includes` removes it from that interface only.
+
+Markers are only found where a part can be removed. Text inside `example`, `examples`, `default`, `enum` and `const`, and inside the value of any `x-` key, is data and is never changed. A property, member or schema whose name is a marker key is not a marker. A marker on something that cannot be removed on its own, such as the `schema` of a member or the `items` of an array, is an error that says where to put it instead.
+
+Filtering fails, listing every problem at once, when a kept part refers to an excluded part through `$ref`, `$interface`, `$includes`, a discriminator `mapping`, `discriminatorMemberName` or a `security` requirement. When a kept component was used before filtering and only excluded parts used it, you get a warning that names it. Pass `--fail-on-unused` to make that an error.
+
+### `x-` keys on interfaces and members
+
+Interfaces and members are not part of the output, so an `x-` key on one has nowhere to go. A key that `--exclude` or `--strip` names is a marker and never appears in the output, even when its value does not exclude the part. Any other `x-` key on an interface or member is an error, so a misspelled marker such as `x-interal` is caught instead of being ignored. Other unknown keys are errors, as before. Elsewhere in the spec, `x-` keys are passed through to the output as usual unless `--strip` names them.
+
+With neither `--exclude` nor `--strip`, the output is the same as before these flags existed.

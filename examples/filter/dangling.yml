@@ -1,0 +1,129 @@
+# Kept parts that refer to excluded parts, one of each kind. Compiling with
+# `--exclude x-internal` fails and reports every problem at once.
+
+openapi: "3.1.0"
+info:
+  title: Dangling references
+paths:
+  /secrets:
+    get:
+      security:
+        - dashboard: []
+      responses:
+        200:
+          description: A secret.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Secret"
+  /people:
+    get:
+      responses:
+        200:
+          description: A person.
+          content:
+            application/json:
+              schema:
+                $interface: "Person"
+  /hidden:
+    get:
+      responses:
+        200:
+          description: Hidden.
+          content:
+            application/json:
+              schema:
+                $interface: "Hidden"
+  /shapes:
+    get:
+      responses:
+        200:
+          description: A shape.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Shape"
+  /pets:
+    get:
+      responses:
+        200:
+          description: A pet.
+          content:
+            application/json:
+              schema:
+                $interface: "Pet"
+components:
+  securitySchemes:
+    dashboard:
+      x-internal: true
+      type: http
+      scheme: bearer
+  schemas:
+    Secret:
+      x-internal: true
+      type: string
+    Circle:
+      type: object
+      properties:
+        kind:
+          type: string
+    Square:
+      x-internal: true
+      type: object
+      properties:
+        kind:
+          type: string
+    Shape:
+      oneOf:
+        - $ref: "#/components/schemas/Circle"
+      discriminator:
+        propertyName: kind
+        mapping:
+          circle: "#/components/schemas/Circle"
+          square: "#/components/schemas/Square"
+  interfaces:
+    Hidden:
+      x-internal: true
+      members:
+        id:
+          required: true
+          schema:
+            type: string
+    # Includes an excluded interface.
+    Person:
+      $includes: "Hidden"
+      members:
+        name:
+          required: true
+          schema:
+            type: string
+    Base:
+      members:
+        id:
+          required: true
+          schema:
+            type: string
+        secret:
+          x-internal: true
+          schema:
+            type: string
+    # Changes a member that is excluded from `Base`.
+    Derived:
+      $includes: "Base"
+      members:
+        secret:
+          mutable: true
+    # Its discriminator member is excluded.
+    Pet:
+      oneOf:
+        - $interface: "Dog#SameAsInterface"
+    Dog:
+      discriminatorMemberName: kind
+      members:
+        kind:
+          x-internal: true
+          required: true
+          initializable: true
+          schema:
+            type: string
+            const: dog

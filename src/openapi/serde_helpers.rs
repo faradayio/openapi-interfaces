@@ -1,7 +1,10 @@
 //! Tools to help make `serde` and `serde_yaml` a bit better suited for our
 //! purposes.
 
-use serde::{de::DeserializeOwned, Deserializer};
+use std::{collections::BTreeMap, fmt, marker::PhantomData, ops::Deref};
+
+use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize, Serializer};
+use serde_json::Value;
 
 /// Helper function for `serde` defaults. Always returns `true`.
 pub fn default_as_true() -> bool {
@@ -66,5 +69,70 @@ where
             };
             Err(D::Error::custom(new_msg))
         }
+    }
+}
+
+/// The fields a type defines, for error messages about unknown fields.
+pub trait KnownFields {
+    /// Field names, as they appear in YAML.
+    const FIELDS: &'static [&'static str];
+}
+
+/// The `x-` keys on one of our own types, collected with `#[serde(flatten)]`.
+///
+/// Deserializing fails on any other key, with the same message as
+/// `#[serde(deny_unknown_fields)]`, so typos are still caught. `T` supplies the
+/// list of known fields for that message.
+pub struct Extensions<T>(BTreeMap<String, Value>, PhantomData<fn() -> T>);
+
+impl<T> Deref for Extensions<T> {
+    type Target = BTreeMap<String, Value>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<T> Default for Extensions<T> {
+    fn default() -> Self {
+        Extensions(BTreeMap::new(), PhantomData)
+    }
+}
+
+impl<T> Clone for Extensions<T> {
+    fn clone(&self) -> Self {
+        Extensions(self.0.clone(), PhantomData)
+    }
+}
+
+impl<T> fmt::Debug for Extensions<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl<T> PartialEq for Extensions<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+    }
+}
+
+impl<T> Eq for Extensions<T> {}
+
+impl<T> Serialize for Extensions<T> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
+
+impl<'de, T: KnownFields> Deserialize<'de> for Extensions<T> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+
+        let map = BTreeMap::<String, Value>::deserialize(deserializer)?;
+        if let Some(key) = map.keys().find(|k| !k.starts_with("x-")) {
+            return Err(D::Error::unknown_field(key, T::FIELDS));
+        }
+        Ok(Extensions(map, PhantomData))
     }
 }

@@ -16,6 +16,7 @@ use std::io;
 use std::path::PathBuf;
 use std::{collections::BTreeMap, fs, path::Path, sync::Arc};
 
+pub mod filter;
 pub mod included_files;
 mod interface;
 mod ref_or;
@@ -67,7 +68,11 @@ impl OpenApi {
         let display_path = path.display().to_string();
         let contents = fs::read_to_string(path)
             .with_context(|| format!("error reading {}", display_path))?;
+        Self::from_str_named(display_path, contents)
+    }
 
+    /// Parse an OpenAPI file from `contents`, using `display_path` in errors.
+    pub fn from_str_named(display_path: String, contents: String) -> Result<Self> {
         // Parse our YAML.
         let api =
             serde_yaml::from_str::<OpenApi>(&contents).map_err(|err| -> Error {

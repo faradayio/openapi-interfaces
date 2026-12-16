@@ -1,0 +1,47 @@
+# Ported from the tests of the spec splitter this feature replaces.
+
+openapi: "3.1.0"
+info:
+  title: Split spec
+paths:
+  /user:
+    get:
+      responses:
+        200:
+          description: The user.
+          content:
+            application/json:
+              schema:
+                $interface: Person
+  /members:
+    get:
+      x-internal: true
+      responses:
+        200:
+          description: The members.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Member"
+components:
+  interfaces:
+    Person:
+      members:
+        email:
+          required: true
+          schema:
+            type: string
+        role:
+          x-internal: true
+          required: true
+          schema:
+            type: string
+  schemas:
+    Member:
+      x-internal: true
+      type: object
+      required: [id]
+      properties:
+        id:
+          type: string
+          example: 00001

@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.5.0 - Unreleased
+
+### Added
+
+- `--exclude KEY[=VALUE]` and `--strip KEY` compile one source into several specs by filtering on markers you name, such as `x-internal: true`. Kept parts that refer to excluded parts are errors. Kept components that only excluded parts used get a warning, or an error with `--fail-on-unused`. See "Compiling one source into several specs" in the README.
+- Interfaces and members accept `x-` keys that `--exclude` or `--strip` names. Any other unknown key is still an error.
+
+### Changed
+
+- Output is written with `serde_yaml` 0.9 instead of 0.8. The parsed output is the same, but the text is formatted differently: single quotes instead of double quotes, block scalars for multi-line strings, no `---` at the start, and list items indented to their key.
+
+### Fixed
+
+- Strings that look like numbers with leading zeros, such as `"00001"`, are quoted in the output, so YAML 1.2 parsers read them as strings. This requires `serde_yaml` 0.9.25 or later.
+
 ## 0.4.0 - 2022-06-13
 
 ### Changed

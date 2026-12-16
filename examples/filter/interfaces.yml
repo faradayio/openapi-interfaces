@@ -1,0 +1,111 @@
+# Excluding interfaces, members and `oneOf` items, including beside
+# `$interface`. Compile with `--exclude x-internal`. Compare with
+# `interfaces_expected.yml`.
+
+openapi: "3.1.0"
+info:
+  title: Interfaces
+paths:
+  /people:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $interface: "Person#Post"
+      responses:
+        201:
+          description: The new person.
+          content:
+            application/json:
+              schema:
+                $interface: "Person"
+    patch:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $interface: "Person#MergePatch"
+      responses:
+        200:
+          description: The person.
+          content:
+            application/json:
+              schema:
+                $interface: "Person"
+  /pets:
+    get:
+      responses:
+        200:
+          description: A pet.
+          content:
+            application/json:
+              schema:
+                $interface: "Pet"
+components:
+  interfaces:
+    Resource:
+      emit: false
+      members:
+        id:
+          required: true
+          schema:
+            type: string
+        legacy_id:
+          required: true
+          schema:
+            type: string
+        internal_id:
+          x-internal: true
+          required: true
+          schema:
+            type: string
+    Person:
+      $includes: "Resource"
+      members:
+        name:
+          required: true
+          mutable: true
+          schema:
+            type: string
+        # Excluded in every variant: Get, Post, Put and MergePatch.
+        role:
+          x-internal: true
+          required: true
+          mutable: true
+          schema:
+            type: string
+        # Excludes a member that `Person` gets from `Resource`.
+        legacy_id:
+          x-internal: true
+    Staff:
+      x-internal: true
+      members:
+        badge:
+          required: true
+          schema:
+            type: string
+    Pet:
+      oneOf:
+        - $interface: "Cat#SameAsInterface"
+        - x-internal: true
+          $interface: "Robot#SameAsInterface"
+    Cat:
+      discriminatorMemberName: kind
+      members:
+        kind:
+          required: true
+          initializable: true
+          schema:
+            type: string
+            const: cat
+    Robot:
+      x-internal: true
+      discriminatorMemberName: kind
+      members:
+        kind:
+          required: true
+          initializable: true
+          schema:
+            type: string
+            const: robot
