@@ -2,13 +2,6 @@
 #
 # These policies can be enforced using `cargo deny check`.
 
-[advisories]
-ignore = [
-    # `structopt` gets no new features, but it has no known vulnerability. To
-    # remove this entry, move to `clap` 4, which includes the same derive macro.
-    { id = "RUSTSEC-2022-0104", reason = "unmaintained, with no known vulnerability" },
-]
-
 [licenses]
 # Allow common non-restrictive licenses. `cargo deny` rejects every other
 # license, such as AGPL-3.0, and code with no clear license. ISC is used for
