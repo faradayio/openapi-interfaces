@@ -9,11 +9,11 @@
 //! We filter after `$includeFiles` is resolved and before interfaces are
 //! expanded. We work on an untyped copy of the merged document.
 //!
-//! `Walk` removes marked parts where the OpenAPI document structure allows it.
-//! `visit_parts` finds every part, so that we can report a marker that `Walk`
-//! cannot act on, strip keys and collect references. Both follow the document
-//! structure, so text inside examples and properties with marker-like names are
-//! never treated as markers.
+//! `child` describes the structure of an OpenAPI document: where parts are, and
+//! which of them a marker can remove. `Walk` uses it to remove marked parts and
+//! marker keys, and to report a marker that it cannot act on. `visit_parts` uses
+//! it to collect references. Text inside examples and properties with
+//! marker-like names are never treated as markers.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -28,59 +28,6 @@ use super::{interface::INTERFACE_VARIANTS, ref_or::split_interface_ref, OpenApi}
 
 #[cfg(test)]
 mod tests;
-
-/// Keys whose values are data, not spec. We never look inside them for markers,
-/// and only look inside `examples` for `$ref`. `value` is the data of an Example
-/// Object.
-const DATA_KEYS: &[&str] =
-    &["const", "default", "enum", "example", "examples", "value"];
-
-/// Keys, other than `SCHEMA_MAP_KEYS`, whose value maps names that the author
-/// chose to parts. Such a name is never a keyword or a marker, whatever it is.
-const NAME_MAP_KEYS: &[&str] = &[
-    "callbacks",
-    "content",
-    "dependentRequired",
-    "encoding",
-    "headers",
-    "mapping",
-    "members",
-    "parameters",
-    "paths",
-    "responses",
-    "scopes",
-    "variables",
-    "webhooks",
-];
-
-/// Schema keywords whose value is a single schema that cannot be removed on its
-/// own.
-const SUBSCHEMA_KEYS: &[&str] = &[
-    "items",
-    "additionalItems",
-    "additionalProperties",
-    "contains",
-    "else",
-    "if",
-    "not",
-    "propertyNames",
-    "then",
-    "unevaluatedItems",
-    "unevaluatedProperties",
-];
-
-/// Schema keywords whose value is a list of schemas, any of which may be
-/// removed.
-const SCHEMA_LIST_KEYS: &[&str] = &["allOf", "anyOf", "oneOf"];
-
-/// Schema keywords whose value maps names to schemas, any of which may be
-/// removed.
-const SCHEMA_MAP_KEYS: &[&str] = &[
-    "$defs",
-    "dependentSchemas",
-    "patternProperties",
-    "properties",
-];
 
 /// The key of a marker, such as `x-internal`. Always starts with `x-`, so it
 /// can never be confused with a key that OpenAPI or this tool defines.
@@ -188,12 +135,6 @@ impl Filter {
     fn strips(&self, key: &str) -> bool {
         self.strip.iter().any(|s| s.0 == key)
     }
-
-    /// The first exclusion marker on `node`, if any.
-    fn exclusion(&self, node: &Value) -> Option<&Exclusion> {
-        let part = node.as_object()?;
-        self.exclude.iter().find(|e| e.matches(part))
-    }
 }
 
 impl OpenApi {
@@ -214,8 +155,6 @@ impl OpenApi {
             problems: vec![],
         };
         walk.document(&mut filtered);
-        walk.check_unsupported(&filtered);
-        strip_keys(&mut filtered, filter);
         walk.check_references(&original, &filtered);
         walk.check_interfaces(&filtered);
         if !walk.problems.is_empty() {
@@ -310,17 +249,6 @@ impl Path {
         Some(value)
     }
 
-    /// Look up the value at this path, to change it.
-    fn lookup_mut<'a>(&self, mut value: &'a mut Value) -> Option<&'a mut Value> {
-        for segment in &self.0 {
-            value = match segment {
-                Segment::Key(k) => value.get_mut(k)?,
-                Segment::Index(i) => value.get_mut(i)?,
-            };
-        }
-        Some(value)
-    }
-
     /// Does this path start with `prefix`? Indices and keys that spell the same
     /// number match.
     fn starts_with(&self, prefix: &Path) -> bool {
@@ -391,324 +319,142 @@ struct Walk<'a> {
 }
 
 impl Walk<'_> {
-    /// Remove every key a flag names from `node`, which is an interface or a
-    /// member. Those never appear in the output.
-    fn strip_named(&self, node: &mut Value) {
-        if let Value::Object(map) = node {
-            map.retain(|key, _| !self.filter.names(key));
-        }
+    /// Remove marked parts and marker keys from the whole document.
+    fn document(&mut self, doc: &mut Value) {
+        self.visit(
+            Child::new(Shape::One, Kind::Document, OnMarker::Unsupported),
+            &Path::default(),
+            doc,
+        );
     }
 
-    /// Should we keep `node`, found at `path`? If not, remember why.
-    fn keep(&mut self, path: &Path, node: &Value) -> bool {
-        match self.filter.exclusion(node) {
-            Some(exclusion) => {
-                self.excluded.push(Excluded {
-                    path: path.clone(),
-                    marker: exclusion.to_string(),
-                });
-                false
-            }
-            None => true,
+    /// Filter `node`, which `child` describes and which is at `path`. Returns
+    /// false if the caller must remove it.
+    fn visit(&mut self, child: Child, path: &Path, node: &mut Value) -> bool {
+        let keep = self.keep(child.on_marker, path, node);
+        if keep {
+            self.part(child.kind, path, node);
         }
+        keep
     }
 
-    /// `node` cannot be removed on its own, so report each marker on it. Takes
-    /// the marker off, so that `check_unsupported` does not report it again.
-    fn fixed(&mut self, path: &Path, node: &mut Value, instead: &str) {
-        while let Some(exclusion) = self.filter.exclusion(node) {
-            self.problems.push(format!(
-                "`{}` has `{}`, but it cannot be removed on its own. Put the marker on {} instead.",
-                path, exclusion, instead
-            ));
-            if let Value::Object(map) = node {
-                map.remove(&exclusion.key.0);
-            }
-        }
-    }
-
-    /// Filter the entries of the mapping at `key` in `parent`, visiting each
-    /// entry that is kept. Removes the mapping if filtering empties it, unless
-    /// `keep_empty`, and returns the keys of the entries that were removed.
-    fn retain_map(
-        &mut self,
-        parent: &mut Value,
-        parent_path: &Path,
-        key: &str,
-        keep_empty: bool,
-        mut visit: impl FnMut(&mut Self, &Path, &mut Value),
-    ) -> Vec<String> {
-        let map = match parent.get_mut(key) {
-            Some(Value::Object(map)) => map,
-            _ => return vec![],
+    /// Should we keep `node`? If not, remember why. Reports each marker on a part
+    /// that cannot be removed.
+    fn keep(&mut self, on_marker: OnMarker, path: &Path, node: &Value) -> bool {
+        let part = match node {
+            Value::Object(part) => part,
+            _ => return true,
         };
-        let path = parent_path.key(key);
+        for exclusion in self.filter.exclude.iter().filter(|e| e.matches(part)) {
+            match on_marker {
+                OnMarker::Remove { .. } | OnMarker::SetNull => {
+                    self.excluded.push(Excluded {
+                        path: path.clone(),
+                        marker: exclusion.to_string(),
+                    });
+                    return false;
+                }
+                OnMarker::MarkInstead(instead) => self.problems.push(format!(
+                    "`{}` has `{}`, but it cannot be removed on its own. Put the marker on {} instead.",
+                    path, exclusion, instead
+                )),
+                OnMarker::Unsupported => self.problems.push(format!(
+                    "`{}` has `{}`, but `--exclude` cannot remove this part. Remove the marker.",
+                    path, exclusion
+                )),
+            }
+        }
+        true
+    }
+
+    /// Filter everything below `node`, which is a `kind` that we keep.
+    fn part(&mut self, kind: Kind, path: &Path, node: &mut Value) {
+        let part = match node {
+            Value::Object(part) => part,
+            Value::Array(items) => {
+                self.items(Child::OTHER, path, items);
+                return;
+            }
+            _ => return,
+        };
+        self.strip(kind, part);
+        let mut removed_properties = vec![];
+        for key in part.keys().cloned().collect::<Vec<_>>() {
+            let child = match child(kind, part, &key) {
+                Some(child) => child,
+                None => continue,
+            };
+            let path = path.key(&key);
+            let value = part.get_mut(&key).expect("key is in part");
+            let is_emptied = match (child.shape, value) {
+                (Shape::Map, Value::Object(entries)) => {
+                    let removed = self.entries(child, &path, entries);
+                    let is_emptied = !removed.is_empty() && entries.is_empty();
+                    if kind == Kind::Schema && key == "properties" {
+                        removed_properties = removed;
+                    }
+                    is_emptied
+                }
+                (Shape::List, Value::Array(items)) => {
+                    self.items(child, &path, items) && items.is_empty()
+                }
+                (Shape::One, value) => !self.visit(child, &path, value),
+                // Not the shape we expect, so we know nothing about it.
+                (_, value) => !self.visit(Child::OTHER, &path, value),
+            };
+            let keep_empty = child.on_marker == OnMarker::Remove { keep_empty: true };
+            if is_emptied && !keep_empty {
+                part.remove(&key);
+            }
+        }
+        if !removed_properties.is_empty() {
+            remove_property_names(part, &removed_properties);
+        }
+    }
+
+    /// Filter each entry of a mapping. Returns the names that were removed.
+    fn entries(
+        &mut self,
+        child: Child,
+        path: &Path,
+        entries: &mut Map<String, Value>,
+    ) -> Vec<String> {
         let mut removed = vec![];
-        for (name, mut node) in std::mem::take(map) {
-            let node_path = path.key(&name);
-            if self.keep(&node_path, &node) {
-                visit(self, &node_path, &mut node);
-                map.insert(name, node);
+        for (name, mut entry) in std::mem::take(entries) {
+            if self.visit(child, &path.key(&name), &mut entry) {
+                entries.insert(name, entry);
+            } else if child.on_marker == OnMarker::SetNull {
+                entries.insert(name, Value::Null);
             } else {
                 removed.push(name);
             }
         }
-        if !keep_empty && !removed.is_empty() && map.is_empty() {
-            parent
-                .as_object_mut()
-                .expect("parent is a mapping")
-                .remove(key);
-        }
         removed
     }
 
-    /// Filter the items of the list at `key` in `parent`, visiting each item
-    /// that is kept. Removes the list if filtering empties it, unless
-    /// `keep_empty`.
-    fn retain_list(
-        &mut self,
-        parent: &mut Value,
-        parent_path: &Path,
-        key: &str,
-        keep_empty: bool,
-        mut visit: impl FnMut(&mut Self, &Path, &mut Value),
-    ) {
-        let list = match parent.get_mut(key) {
-            Some(Value::Array(list)) => list,
-            _ => return,
-        };
-        let path = parent_path.key(key);
-        let before = list.len();
-        for (index, mut node) in std::mem::take(list).into_iter().enumerate() {
-            let node_path = path.index(index);
-            if self.keep(&node_path, &node) {
-                visit(self, &node_path, &mut node);
-                list.push(node);
-            }
-        }
-        if !keep_empty && before > 0 && list.is_empty() {
-            parent
-                .as_object_mut()
-                .expect("parent is a mapping")
-                .remove(key);
-        }
-    }
-
-    /// Visit the value at `key` in `parent`, which cannot be removed on its
-    /// own.
-    fn visit_fixed(
-        &mut self,
-        parent: &mut Value,
-        parent_path: &Path,
-        key: &str,
-        instead: &str,
-        visit: impl FnOnce(&mut Self, &Path, &mut Value),
-    ) {
-        if let Some(node) = parent.get_mut(key) {
-            let path = parent_path.key(key);
-            self.fixed(&path, node, instead);
-            visit(self, &path, node);
-        }
-    }
-
-    /// Filter the whole document.
-    fn document(&mut self, doc: &mut Value) {
-        let root = Path::default();
-        if let Some(paths) = doc.get_mut("paths") {
-            // Paths hold only operations, by method.
-            for name in keys_of(paths) {
-                self.retain_map(
-                    paths,
-                    &root.key("paths"),
-                    &name,
-                    false,
-                    |w, path, op| w.operation(path, op),
-                );
-            }
-        }
-        if let Some(components) = doc.get_mut("components") {
-            self.components(&root.key("components"), components);
-        }
-    }
-
-    /// Filter `components`. Any component in any section may be excluded.
-    fn components(&mut self, path: &Path, components: &mut Value) {
-        let sections = keys_of(components);
-        for section in sections.iter().filter(|s| !s.starts_with("x-")) {
-            self.retain_map(components, path, section, false, |w, path, node| {
-                match section.as_str() {
-                    "schemas" => w.schema(path, node),
-                    "interfaces" => w.interface(path, node),
-                    "responses" => w.response(path, node),
-                    "parameters" => w.parameter(path, node),
-                    "requestBodies" => w.request_body(path, node),
-                    "headers" => w.header(path, node),
-                    _ => {}
-                }
-            });
-        }
-    }
-
-    /// Filter an operation.
-    fn operation(&mut self, path: &Path, op: &mut Value) {
-        self.retain_list(op, path, "parameters", false, |w, path, param| {
-            w.parameter(path, param)
+    /// Filter each item of a list. Returns true if any were removed.
+    fn items(&mut self, child: Child, path: &Path, items: &mut Vec<Value>) -> bool {
+        let before = items.len();
+        let mut index = 0;
+        items.retain_mut(|item| {
+            let item_path = path.index(index);
+            index += 1;
+            self.visit(child, &item_path, item)
         });
-        self.visit_fixed(op, path, "requestBody", "the operation", |w, path, body| {
-            w.request_body(path, body)
-        });
-        self.retain_map(op, path, "responses", true, |w, path, response| {
-            w.response(path, response)
-        });
+        items.len() < before
     }
 
-    /// Filter a parameter.
-    fn parameter(&mut self, path: &Path, param: &mut Value) {
-        self.visit_fixed(param, path, "schema", "the parameter", |w, path, schema| {
-            w.schema(path, schema)
-        });
-        self.content(path, param);
-    }
-
-    /// Filter a request body.
-    fn request_body(&mut self, path: &Path, body: &mut Value) {
-        self.content(path, body);
-    }
-
-    /// Filter a response.
-    fn response(&mut self, path: &Path, response: &mut Value) {
-        self.content(path, response);
-        self.retain_map(response, path, "headers", false, |w, path, header| {
-            w.header(path, header)
-        });
-    }
-
-    /// Filter a header.
-    fn header(&mut self, path: &Path, header: &mut Value) {
-        self.visit_fixed(header, path, "schema", "the header", |w, path, schema| {
-            w.schema(path, schema)
-        });
-        self.content(path, header);
-    }
-
-    /// Filter the media types in the `content` of `parent`.
-    fn content(&mut self, path: &Path, parent: &mut Value) {
-        if let Some(Value::Object(content)) = parent.get_mut("content") {
-            let path = path.key("content");
-            for (name, media) in content.iter_mut() {
-                let media_path = path.key(name);
-                self.fixed(&media_path, media, "the operation, parameter or response");
-                self.visit_fixed(
-                    media,
-                    &media_path,
-                    "schema",
-                    "the operation, parameter or response",
-                    |w, path, schema| w.schema(path, schema),
-                );
-            }
-        }
-    }
-
-    /// Filter a schema, which may be a `$ref` or an `$interface`.
-    fn schema(&mut self, path: &Path, schema: &mut Value) {
-        if !schema.is_object() {
-            return;
-        }
-        for key in SUBSCHEMA_KEYS {
-            if schema.get(key).is_some_and(Value::is_object) {
-                self.visit_fixed(
-                    schema,
-                    path,
-                    key,
-                    "the enclosing property or schema",
-                    |w, path, sub| w.schema(path, sub),
-                );
-            }
-        }
-        if let Some(Value::Array(items)) = schema.get_mut("prefixItems") {
-            let items_path = path.key("prefixItems");
-            for (index, item) in items.iter_mut().enumerate() {
-                let item_path = items_path.index(index);
-                self.fixed(&item_path, item, "the enclosing property or schema");
-                self.schema(&item_path, item);
-            }
-        }
-        for key in SCHEMA_LIST_KEYS {
-            self.retain_list(schema, path, key, true, |w, path, sub| {
-                w.schema(path, sub)
-            });
-        }
-        for key in SCHEMA_MAP_KEYS {
-            let removed = self.retain_map(schema, path, key, false, |w, path, sub| {
-                w.schema(path, sub)
-            });
-            if *key == "properties" && !removed.is_empty() {
-                remove_property_names(schema, &removed);
-            }
-        }
-    }
-
-    /// Filter an interface.
-    fn interface(&mut self, path: &Path, interface: &mut Value) {
-        self.strip_named(interface);
-        if interface.get("$includes").is_some() {
-            // This is a JSON Merge Patch over another interface, so we exclude
-            // a member by setting it to `null`.
-            let members_path = path.key("members");
-            if let Some(Value::Object(members)) = interface.get_mut("members") {
-                for (member_name, member) in members.iter_mut() {
-                    let member_path = members_path.key(member_name);
-                    if member.is_null() {
-                        continue;
-                    }
-                    if self.keep(&member_path, member) {
-                        self.member(&member_path, member);
-                    } else {
-                        *member = Value::Null;
-                    }
-                }
-            }
-        } else {
-            self.retain_map(interface, path, "members", false, |w, path, member| {
-                w.member(path, member)
-            });
-        }
-        if let Some(additional) = interface.get_mut("additionalMembers") {
-            let additional_path = path.key("additionalMembers");
-            if self.keep(&additional_path, additional) {
-                self.member(&additional_path, additional);
+    /// Remove marker keys from `part`: each key that `--strip` names, and every
+    /// key that a flag names where no `x-` key may reach the output.
+    fn strip(&self, kind: Kind, part: &mut Map<String, Value>) {
+        let allows_extensions = !matches!(kind, Kind::Interface | Kind::Member)
+            && !part.contains_key("$ref")
+            && !part.contains_key("$interface");
+        part.retain(|key, _| {
+            if allows_extensions {
+                !self.filter.strips(key)
             } else {
-                interface
-                    .as_object_mut()
-                    .expect("interface is a mapping")
-                    .remove("additionalMembers");
-            }
-        }
-        self.retain_list(interface, path, "oneOf", true, |w, _, item| {
-            w.strip_named(item)
-        });
-    }
-
-    /// Filter an interface member.
-    fn member(&mut self, path: &Path, member: &mut Value) {
-        self.strip_named(member);
-        self.visit_fixed(member, path, "schema", "the member", |w, path, schema| {
-            w.schema(path, schema)
-        });
-    }
-
-    /// Report every marker that is left, which must be on a part that we do not
-    /// know how to remove.
-    fn check_unsupported(&mut self, filtered: &Value) {
-        let Walk {
-            filter, problems, ..
-        } = self;
-        visit_parts(filtered, &Path::default(), &mut |path, part| {
-            for exclusion in filter.exclude.iter().filter(|e| e.matches(part)) {
-                problems.push(format!(
-                    "`{}` has `{}`, but `--exclude` cannot remove this part. Remove the marker.",
-                    path, exclusion
-                ));
+                !self.filter.names(key)
             }
         });
     }
@@ -795,14 +541,6 @@ impl Walk<'_> {
     }
 }
 
-/// The keys of `node`, if it is a mapping. Copied, so that the caller can change
-/// `node` while visiting them.
-fn keys_of(node: &Value) -> Vec<String> {
-    node.as_object()
-        .map(|map| map.keys().cloned().collect())
-        .unwrap_or_default()
-}
-
 /// The interface that `name` names in `$includes`, if any.
 fn base_of<'a>(interfaces: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
     interfaces.get(name)?.get("$includes")?.as_str()
@@ -824,7 +562,7 @@ fn include_chain<'a>(
 
 /// Remove the properties `names` from the keywords of `schema` that refer to
 /// properties by name, and drop each keyword that is then empty.
-fn remove_property_names(schema: &mut Value, names: &[String]) {
+fn remove_property_names(schema: &mut Map<String, Value>, names: &[String]) {
     let is_removed = |name: &str| names.iter().any(|n| n == name);
     let remove_from_list = |list: &mut Value| {
         if let Value::Array(list) = list {
@@ -832,22 +570,21 @@ fn remove_property_names(schema: &mut Value, names: &[String]) {
         }
     };
 
-    let map = schema.as_object_mut().expect("schema is a mapping");
-    if let Some(required) = map.get_mut("required") {
+    if let Some(required) = schema.get_mut("required") {
         remove_from_list(required);
     }
-    if let Some(Value::Object(dependents)) = map.get_mut("dependentRequired") {
+    if let Some(Value::Object(dependents)) = schema.get_mut("dependentRequired") {
         dependents.retain(|name, required| {
             remove_from_list(required);
             !is_removed(name) && !is_empty(required)
         });
     }
-    if let Some(Value::Object(dependents)) = map.get_mut("dependentSchemas") {
+    if let Some(Value::Object(dependents)) = schema.get_mut("dependentSchemas") {
         dependents.retain(|name, _| !is_removed(name));
     }
     for keyword in ["required", "dependentRequired", "dependentSchemas"] {
-        if map.get(keyword).is_some_and(is_empty) {
-            map.remove(keyword);
+        if schema.get(keyword).is_some_and(is_empty) {
+            schema.remove(keyword);
         }
     }
 }
@@ -935,19 +672,204 @@ fn resolve_interface_schema(original: &Value, target: Path) -> Path {
     target
 }
 
-/// Call `visit` on `node`, which is at `path`, and on every part below it. A part
-/// is a mapping whose keys are keywords or `x-` keys, not names that the author
-/// chose. Skips data and the values of `x-` keys.
-fn visit_parts(
-    node: &Value,
+/// A kind of part. `child` says what each kind can hold.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[allow(clippy::missing_docs_in_private_items)]
+enum Kind {
+    Document,
+    Paths,
+    Components,
+    Operation,
+    Parameter,
+    RequestBody,
+    Response,
+    Header,
+    MediaType,
+    /// A schema, which may be a `$ref` or an `$interface`.
+    Schema,
+    Interface,
+    Member,
+    Link,
+    /// Any other part, such as a tag, a server or a callback. We can remove
+    /// nothing inside it.
+    Other,
+}
+
+/// How the value at a key holds parts.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Shape {
+    /// The value is a part.
+    One,
+    /// The value is a list of parts.
+    List,
+    /// The value maps names that the author chose to parts. Such a name is never
+    /// a keyword or a marker, whatever it is.
+    Map,
+}
+
+/// What to do with a part that has an exclusion marker.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum OnMarker {
+    /// Remove the part.
+    Remove {
+        /// Keep the list or mapping that held the part, even if it is now empty.
+        keep_empty: bool,
+    },
+    /// Replace the part with `null`, which removes it in a JSON Merge Patch.
+    SetNull,
+    /// Report that the part cannot be removed on its own, and say which part to
+    /// mark instead.
+    MarkInstead(&'static str),
+    /// Report that the part cannot be removed.
+    Unsupported,
+}
+
+/// What is at one key of a part.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Child {
+    /// How the value holds parts.
+    shape: Shape,
+    /// What kind of parts they are.
+    kind: Kind,
+    /// What to do with one that has an exclusion marker.
+    on_marker: OnMarker,
+}
+
+impl Child {
+    /// A part that we know nothing about.
+    const OTHER: Child = Child::new(Shape::One, Kind::Other, OnMarker::Unsupported);
+
+    /// Describe what is at a key.
+    const fn new(shape: Shape, kind: Kind, on_marker: OnMarker) -> Child {
+        Child {
+            shape,
+            kind,
+            on_marker,
+        }
+    }
+}
+
+/// The structure of a document: what is at `key` in `part`, which is a `kind`.
+/// Returns `None` for data, which we never look inside.
+///
+/// This is the only place that says where markers can be, and which parts they
+/// can remove.
+fn child(kind: Kind, part: &Map<String, Value>, key: &str) -> Option<Child> {
+    use Kind::*;
+    use OnMarker::*;
+    use Shape::*;
+
+    const REMOVE: OnMarker = Remove { keep_empty: false };
+    const REMOVE_KEEP_EMPTY: OnMarker = Remove { keep_empty: true };
+    const MARK_CONTENT_OWNER: OnMarker =
+        MarkInstead("the operation, parameter or response");
+    const MARK_ENCLOSING_SCHEMA: OnMarker =
+        MarkInstead("the enclosing property or schema");
+
+    let (shape, kind, on_marker) = match (kind, key) {
+        // Each path maps methods to operations.
+        (Paths, _) => (Map, Operation, REMOVE),
+
+        // The values of `x-` keys are data.
+        (_, key) if key.starts_with("x-") => return None,
+
+        (Document, "paths") => (One, Paths, Unsupported),
+        (Document, "components") => (One, Components, Unsupported),
+
+        (Components, "schemas") => (Map, Schema, REMOVE),
+        (Components, "interfaces") => (Map, Interface, REMOVE),
+        (Components, "responses") => (Map, Response, REMOVE),
+        (Components, "parameters") => (Map, Parameter, REMOVE),
+        (Components, "requestBodies") => (Map, RequestBody, REMOVE),
+        (Components, "headers") => (Map, Header, REMOVE),
+        (Components, "links") => (Map, Link, REMOVE),
+        (Components, _) => (Map, Other, REMOVE),
+
+        (Operation, "parameters") => (List, Parameter, REMOVE),
+        (Operation, "requestBody") => (One, RequestBody, MarkInstead("the operation")),
+        (Operation, "responses") => (Map, Response, REMOVE_KEEP_EMPTY),
+
+        (Parameter, "schema") => (One, Schema, MarkInstead("the parameter")),
+        (Header, "schema") => (One, Schema, MarkInstead("the header")),
+        (Response, "headers") => (Map, Header, REMOVE),
+        (Parameter | RequestBody | Response | Header, "content") => {
+            (Map, MediaType, MARK_CONTENT_OWNER)
+        }
+        (MediaType, "schema") => (One, Schema, MARK_CONTENT_OWNER),
+
+        (
+            Schema,
+            "$defs" | "dependentSchemas" | "patternProperties" | "properties",
+        ) => (Map, Schema, REMOVE),
+        (Schema, "allOf" | "anyOf" | "oneOf") => (List, Schema, REMOVE_KEEP_EMPTY),
+        (Schema, "prefixItems") => (List, Schema, MARK_ENCLOSING_SCHEMA),
+        (
+            Schema,
+            "items"
+            | "additionalItems"
+            | "additionalProperties"
+            | "contains"
+            | "else"
+            | "if"
+            | "not"
+            | "propertyNames"
+            | "then"
+            | "unevaluatedItems"
+            | "unevaluatedProperties",
+        ) => (One, Schema, MARK_ENCLOSING_SCHEMA),
+
+        // An interface with `$includes` is a JSON Merge Patch over another.
+        (Interface, "members") if part.contains_key("$includes") => {
+            (Map, Member, SetNull)
+        }
+        (Interface, "members") => (Map, Member, REMOVE),
+        (Interface, "additionalMembers") => (One, Member, REMOVE),
+        (Interface, "oneOf") => (List, Other, REMOVE_KEEP_EMPTY),
+        (Member, "schema") => (One, Schema, MarkInstead("the member")),
+
+        // The `parameters` and `requestBody` of a link are data.
+        (Link, "server") => (One, Other, Unsupported),
+        (Link, _) => return None,
+
+        // The rest are the same in every kind of part. `value` is the data of an
+        // Example Object. The keys of a security requirement are names, and it
+        // has no parts.
+        (
+            _,
+            "const" | "default" | "enum" | "example" | "examples" | "security"
+            | "value",
+        ) => return None,
+        (_, "links") => (Map, Link, Unsupported),
+        (
+            _,
+            "$defs" | "callbacks" | "content" | "dependentRequired"
+            | "dependentSchemas" | "encoding" | "headers" | "mapping" | "members"
+            | "parameters" | "paths" | "patternProperties" | "properties"
+            | "responses" | "scopes" | "variables" | "webhooks",
+        ) => (Map, Other, Unsupported),
+        _ => return Some(Child::OTHER),
+    };
+    Some(Child::new(shape, kind, on_marker))
+}
+
+/// Call `visit` on every part of `doc`. A part is a mapping whose keys are
+/// keywords or `x-` keys, not names that the author chose.
+fn visit_parts(doc: &Value, visit: &mut dyn FnMut(&Path, &Map<String, Value>)) {
+    visit_part(Kind::Document, &Path::default(), doc, visit);
+}
+
+/// Call `visit` on `node`, which is at `path`, and on every part below it.
+fn visit_part(
+    kind: Kind,
     path: &Path,
+    node: &Value,
     visit: &mut dyn FnMut(&Path, &Map<String, Value>),
 ) {
     let part = match node {
         Value::Object(part) => part,
         Value::Array(items) => {
             for (index, item) in items.iter().enumerate() {
-                visit_parts(item, &path.index(index), visit);
+                visit_part(Kind::Other, &path.index(index), item, visit);
             }
             return;
         }
@@ -955,80 +877,25 @@ fn visit_parts(
     };
     visit(path, part);
     for (key, value) in part {
-        let key = key.as_str();
-        // The keys of a security requirement are names, and it has no parts.
-        if key.starts_with("x-") || key == "security" || DATA_KEYS.contains(&key) {
-            continue;
-        }
-        let value_path = path.key(key);
-        match value {
-            Value::Object(sections) if key == "components" => {
-                visit(&value_path, sections);
-                for (section, entries) in sections {
-                    let section_path = value_path.key(section);
-                    match section.as_str() {
-                        s if s.starts_with("x-") => {}
-                        "links" => visit_links(entries, &section_path, visit),
-                        _ => visit_entries(entries, &section_path, visit),
-                    }
+        let Child { shape, kind, .. } = match child(kind, part, key) {
+            Some(child) => child,
+            None => continue,
+        };
+        let path = path.key(key);
+        match (shape, value) {
+            (Shape::Map, Value::Object(entries)) => {
+                for (name, entry) in entries {
+                    visit_part(kind, &path.key(name), entry, visit);
                 }
             }
-            _ if key == "links" => visit_links(value, &value_path, visit),
-            Value::Object(_)
-                if NAME_MAP_KEYS.contains(&key) || SCHEMA_MAP_KEYS.contains(&key) =>
-            {
-                visit_entries(value, &value_path, visit)
+            (Shape::List, Value::Array(items)) => {
+                for (index, item) in items.iter().enumerate() {
+                    visit_part(kind, &path.index(index), item, visit);
+                }
             }
-            _ => visit_parts(value, &value_path, visit),
-        }
-    }
-}
-
-/// Call `visit_parts` on each value of `entries`, which maps names to parts.
-fn visit_entries(
-    entries: &Value,
-    path: &Path,
-    visit: &mut dyn FnMut(&Path, &Map<String, Value>),
-) {
-    for (name, entry) in entries.as_object().into_iter().flatten() {
-        visit_parts(entry, &path.key(name), visit);
-    }
-}
-
-/// Call `visit` on each link in `links`, which maps names to links, and on its
-/// `server`. The `parameters` and `requestBody` of a link are data.
-fn visit_links(
-    links: &Value,
-    path: &Path,
-    visit: &mut dyn FnMut(&Path, &Map<String, Value>),
-) {
-    for (name, link) in links.as_object().into_iter().flatten() {
-        let link_path = path.key(name);
-        if let Value::Object(link) = link {
-            visit(&link_path, link);
-            if let Some(server) = link.get("server") {
-                visit_parts(server, &link_path.key("server"), visit);
-            }
-        }
-    }
-}
-
-/// Remove the keys that `--strip` names from every part of `doc`. Beside `$ref`
-/// and `$interface`, which allow no `x-` keys, remove every key a flag names.
-fn strip_keys(doc: &mut Value, filter: &Filter) {
-    let mut marked = vec![];
-    visit_parts(doc, &Path::default(), &mut |path, part| {
-        let is_reference =
-            part.contains_key("$ref") || part.contains_key("$interface");
-        for key in part.keys() {
-            if filter.strips(key) || (is_reference && filter.names(key)) {
-                marked.push((path.clone(), key.clone()));
-            }
-        }
-    });
-    for (path, key) in marked {
-        if let Some(Value::Object(part)) = path.lookup_mut(doc) {
-            part.remove(&key);
+            (Shape::One, value) => visit_part(kind, &path, value, visit),
+            // Not the shape we expect, so we know nothing about it.
+            (_, value) => visit_part(Kind::Other, &path, value, visit),
         }
     }
 }
@@ -1037,7 +904,7 @@ fn strip_keys(doc: &mut Value, filter: &Filter) {
 /// holds it.
 fn collect_references(doc: &Value) -> Vec<(Path, Path)> {
     let mut references = vec![];
-    visit_parts(doc, &Path::default(), &mut |path, part| {
+    visit_parts(doc, &mut |path, part| {
         part_references(path, part, &mut references)
     });
     references
