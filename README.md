@@ -124,54 +124,50 @@ Possible options are:
 
 ## Compiling one source into several specs
 
-You can mark parts of a spec and compile the same source into several specs, for example a public spec and an internal one. You choose the marker keys. They must start with `x-`.
+You can compile one source into a public spec and an internal spec. Put a marker on each endpoint. You choose the name of the marker. It must start with `x-`.
 
 ```yaml
 paths:
-  /members:
+  /widgets:
     get:
-      x-internal: true # This operation is not in the public spec.
+      x-published: true # In the public spec.
       # ...
-components:
-  interfaces:
-    Account:
-      members:
-        name:
-          required: true
-          schema:
-            type: string
-        plan:
-          x-internal: true # Not in Account, AccountPost, AccountPut or AccountMergePatch.
-          required: true
-          schema:
-            type: string
+  /staff:
+    get:
+      x-published: false # Only in the internal spec.
+      # ...
 ```
 
 ```sh
-# Public: remove everything marked `x-internal: true`.
-openapi-interfaces api.interfaces.yml --exclude x-internal -o api.yml
-# Internal: keep everything, and remove only the marker.
-openapi-interfaces api.interfaces.yml --strip x-internal -o api.internal.yml
-# Two markers at once. `--exclude KEY=VALUE` matches that value.
-openapi-interfaces api.interfaces.yml --exclude x-audience=staff --exclude x-stage=beta -o partner.yml
+# Public: only the endpoints that have `x-published: true`, and what they use.
+openapi-interfaces api.interfaces.yml --only-marked x-published -o api.yml
+# Internal: every endpoint, without the marker.
+openapi-interfaces api.interfaces.yml --remove-marker x-published -o api.internal.yml
 ```
 
-- `--exclude KEY[=VALUE]` removes every part that has `KEY: VALUE`. `VALUE` defaults to `true` and is read as YAML, so `beta` is a string and `2` is a number.
-- `--exclude KEY` accepts only the YAML booleans `true` and `false` as the value of `KEY`. `true` removes the part and `false` keeps it. Any other value, such as `"true"`, `yes`, `1` or `null`, is an error, so a mistyped value cannot publish a private part. `--exclude KEY=true` works the same way.
-- `--exclude KEY=VALUE` with any other `VALUE` does not check values. `--exclude x-audience=staff` keeps a part that has `x-audience: customer`. If you use `--exclude KEY` and `--exclude KEY=VALUE` with the same key, `KEY` can be `true`, `false` or a `VALUE` that you name.
-- `--strip KEY` keeps every part and removes only `KEY`. It accepts any value. Only a run with `--exclude KEY` finds a bad value, so always compile the public spec too when you check a source.
-- Both flags can be repeated, and they can name the same key: `--exclude x-stage=beta --strip x-stage` removes beta parts and the `x-stage` key from the rest.
+`--only-marked KEY` keeps an endpoint only if you marked it, so a new endpoint is not public by accident:
 
-Filtering happens after `$includeFiles` is resolved, so markers in included files work the same way, and before interfaces are expanded, so an excluded member is absent from every variant.
+| Endpoint | Result |
+|---|---|
+| `KEY: true` | In the output. |
+| `KEY: false` | Not in the output. |
+| No `KEY` | Not in the output. A warning names the endpoint. |
 
-A marker works on an operation, a component of any kind, an interface, an interface member, a schema property, a `oneOf`, `allOf` or `anyOf` item, a parameter, a response and a header, including beside `$ref` or `$interface`. Excluding a property also removes it from its schema's `required`, `dependentRequired` and `dependentSchemas`. Excluding every operation on a path removes the path. Excluding a member in an interface that uses `$includes` removes it from that interface only.
+Components and tags have no markers. `--only-marked` keeps a component if an endpoint in the output uses it, directly or through another component. It keeps a tag if an endpoint in the output has it. This includes the schemas that come from interfaces: if no endpoint in the output uses `WidgetPut`, `WidgetPut` is not in the output.
 
-Both flags look for markers in every part of the spec, but never in data. Text inside `example`, `examples`, `default`, `enum` and `const`, inside the `parameters` and `requestBody` of a link, and inside the value of any `x-` key, is data and is never changed. A property, member or schema whose name is a marker key is not a marker. A marker on something that cannot be removed on its own, such as the `schema` of a member or the `items` of an array, is an error that says where to put it instead. A marker on a part that `--exclude` can never remove, such as a tag, a server, a callback or a link, is also an error. `--strip` removes its key from those parts too.
+`--remove-marker KEY` keeps every endpoint and every component, and removes only `KEY`. You can repeat it. You can also use both flags, for example `--only-marked x-partner --remove-marker x-published`. With neither flag, markers stay in the output.
 
-Filtering fails, listing every problem at once, when a marker has a bad value, or when a kept part refers to an excluded part through `$ref`, `$interface`, `$includes`, a discriminator `mapping`, `discriminatorMemberName` or a `security` requirement. When a kept component was used before filtering and only excluded parts used it, you get a warning that names it. Pass `--fail-on-unused` to make that an error.
+These are errors, for both flags:
 
-### `x-` keys on interfaces and members
+- A marker with a value that is not `true` or `false`, such as `"true"`, `yes` or `1`.
+- A marker that is not on an endpoint. **A marker cannot hide a field.** Every field of a schema that a public endpoint uses is public.
+- A marker that is on no endpoint, which is usually a spelling error. For `--only-marked`, at least one endpoint must have `KEY: true`.
 
-Interfaces and members are not part of the output, so an `x-` key on one has nowhere to go. A key that `--exclude` or `--strip` names is a marker and never appears in the output, even when its value does not exclude the part. Any other `x-` key on an interface or member is an error, so a misspelled marker such as `x-interal` is caught instead of being ignored. Other unknown keys are errors, as before. `$ref` and `$interface` allow no `x-` keys beside them, so a key that either flag names is always removed there. Elsewhere in the spec, `x-` keys are passed through to the output as usual unless `--strip` names them.
+It is also an error if an endpoint in the output has a link to an endpoint that is not in the output.
 
-With neither `--exclude` nor `--strip`, the output is the same as before these flags existed.
+More details:
+
+- A webhook follows the same rules as an endpoint in `paths`. A `$ref` in a webhook cannot have a marker, so `--only-marked` removes it with a warning.
+- `--only-marked` does not change the other top-level parts of the spec, such as `info` and `servers`. It also does not change `x-` keys, or look for references inside them.
+- `--only-marked` follows references such as `#/components/schemas/Widget`. A reference to an anchor, such as `#widget`, is an error. If a reference starts with a file name or a URL, `--only-marked` ignores it, even if it names the same file.
+- If a schema has a `discriminator`, list its subtypes in `oneOf` or `mapping`. `--only-marked` does not find a subtype that only refers to its parent with `allOf`.

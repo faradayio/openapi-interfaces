@@ -14,8 +14,8 @@ mod openapi;
 mod parse_error;
 
 use openapi::{
-    filter::{Exclusion, Filter, MarkerKey},
-    OpenApi, Scope, Transpile,
+    endpoints::{Compiled, MarkerFlags, MarkerKey},
+    OpenApi, Scope,
 };
 
 use crate::openapi::included_files::resolve_included_files;
@@ -39,21 +39,15 @@ struct Opt {
     #[arg(long = "use-nullable-for-merge-patch", alias = "avoid-type-null")]
     use_nullable_for_merge_patch: bool,
 
-    /// Remove every part marked with KEY, or with KEY=VALUE. VALUE defaults to
-    /// `true`. With KEY alone, any marker value except `true` and `false` is an
-    /// error. KEY must start with `x-`. May be repeated.
-    #[arg(long = "exclude", value_name = "KEY[=VALUE]")]
-    exclude: Vec<Exclusion>,
+    /// Keep only the endpoints that have `KEY: true`, and the components and tags
+    /// that they use. Also removes KEY from the output. KEY must start with `x-`.
+    #[arg(long = "only-marked", value_name = "KEY")]
+    only_marked: Option<MarkerKey>,
 
-    /// Keep every part marked with KEY, and remove only the KEY. KEY must start
+    /// Keep every endpoint, and remove only KEY from the output. KEY must start
     /// with `x-`. May be repeated.
-    #[arg(long = "strip", value_name = "KEY")]
-    strip: Vec<MarkerKey>,
-
-    /// Fail, instead of warning, when a kept component was used only by parts
-    /// that `--exclude` removed.
-    #[arg(long = "fail-on-unused")]
-    fail_on_unused: bool,
+    #[arg(long = "remove-marker", value_name = "KEY")]
+    remove_markers: Vec<MarkerKey>,
 }
 
 /// Main entry point. Really just a wrapper for `run` which sets up logging and
@@ -85,22 +79,21 @@ fn run(opt: &Opt) -> Result<()> {
     trace!("Parsed: {:#?}", openapi);
     resolve_included_files(&mut openapi, &opt.input)?;
     trace!("With includes: {:#?}", openapi);
-    let filter = Filter {
-        exclude: opt.exclude.clone(),
-        strip: opt.strip.clone(),
-        fail_on_unused: opt.fail_on_unused,
+    let flags = MarkerFlags {
+        only_marked: opt.only_marked.clone(),
+        remove_markers: opt.remove_markers.clone(),
     };
-    for warning in openapi.apply_filter(&filter)? {
+    let Compiled { api, warnings } = openapi.transpile_endpoints(&flags, &scope)?;
+    for warning in warnings {
         eprintln!("WARNING: {}", warning);
     }
-    let transpiled = openapi.transpile(&scope)?;
     if let Some(output_path) = &opt.output {
         let mut out = File::create(output_path)
             .with_context(|| format!("could not create {}", output_path.display()))?;
-        transpiled.to_writer(&mut out)?;
+        api.to_writer(&mut out)?;
     } else {
         let out = io::stdout();
-        transpiled.to_writer(&mut out.lock())?;
+        api.to_writer(&mut out.lock())?;
     }
     Ok(())
 }

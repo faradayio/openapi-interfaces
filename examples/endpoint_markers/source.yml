@@ -1,0 +1,120 @@
+# One source for two specs:
+#
+#   --only-marked x-published     makes `published.yml`
+#   --remove-marker x-published   makes `everything.yml`
+openapi: "3.1.0"
+info:
+  title: Widgets
+  version: "1.0"
+tags:
+  - name: widgets
+    description: Make and find widgets.
+  - name: staff
+    description: Only staff endpoints use this tag.
+security:
+  - apiKey: []
+paths:
+  /widgets:
+    get:
+      x-published: true
+      tags: [widgets]
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        200:
+          description: The widgets.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $interface: Widget
+        404:
+          $ref: "#/components/responses/NotFound"
+    post:
+      x-published: false
+      tags: [staff]
+      security:
+        - staffSession: []
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $interface: "Widget#Post"
+      responses:
+        201:
+          description: The new widget.
+          content:
+            application/json:
+              schema:
+                $interface: Widget
+  /staff:
+    get:
+      x-published: false
+      tags: [staff]
+      parameters:
+        - $ref: "#/components/parameters/Team"
+      responses:
+        200:
+          description: The staff.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StaffMember"
+components:
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+    Team:
+      name: team
+      in: query
+      schema:
+        type: string
+  responses:
+    NotFound:
+      description: Not found.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+  securitySchemes:
+    apiKey:
+      type: http
+      scheme: bearer
+    staffSession:
+      type: apiKey
+      in: cookie
+      name: session
+  interfaces:
+    Widget:
+      members:
+        id:
+          required: true
+          mutable: false
+          schema:
+            type: string
+        color:
+          required: true
+          schema:
+            $ref: "#/components/schemas/Color"
+  schemas:
+    Color:
+      type: string
+      enum: [red, blue]
+    Problem:
+      type: object
+      properties:
+        message:
+          type: string
+    StaffMember:
+      type: object
+      properties:
+        manager:
+          $ref: "#/components/schemas/StaffMember"
+        team:
+          $ref: "#/components/schemas/StaffTeam"
+    StaffTeam:
+      type: string

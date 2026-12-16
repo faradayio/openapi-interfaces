@@ -23,6 +23,11 @@ impl Path {
         Path(keys.iter().map(|k| Segment::Key((*k).to_owned())).collect())
     }
 
+    /// The path of the component `name` in `components.<section>`.
+    pub(super) fn component_of(section: &str, name: &str) -> Path {
+        Path::of(&["components", section, name])
+    }
+
     /// The path of the value at `key` in the mapping at this path.
     pub(super) fn key(&self, key: &str) -> Path {
         let mut segments = self.0.clone();
@@ -62,21 +67,6 @@ impl Path {
             };
         }
         Some(value)
-    }
-
-    /// Does this path start with `prefix`? Indices and keys that spell the same
-    /// number match.
-    pub(super) fn starts_with(&self, prefix: &Path) -> bool {
-        let text = |s: &Segment| match s {
-            Segment::Key(k) => k.clone(),
-            Segment::Index(i) => i.to_string(),
-        };
-        prefix.0.len() <= self.0.len()
-            && prefix
-                .0
-                .iter()
-                .zip(&self.0)
-                .all(|(a, b)| text(a) == text(b))
     }
 
     /// The component this path is in, such as `components.schemas.Widget`.

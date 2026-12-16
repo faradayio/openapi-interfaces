@@ -1,0 +1,28 @@
+openapi: "3.1.0"
+paths:
+  /open:
+    get:
+      x-published: true
+      responses:
+        200:
+          description: Open.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Open"
+  /closed:
+    get:
+      x-published: false
+      responses:
+        200:
+          description: Closed.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Closed"
+components:
+  schemas:
+    Open:
+      type: string
+    Closed:
+      type: string

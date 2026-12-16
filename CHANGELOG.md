@@ -8,9 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Added
 
-- `--exclude KEY[=VALUE]` and `--strip KEY` compile one source into several specs by filtering on markers you name, such as `x-internal: true`. Kept parts that refer to excluded parts are errors. Kept components that only excluded parts used get a warning, or an error with `--fail-on-unused`. See "Compiling one source into several specs" in the README.
-- `--exclude KEY` without a value accepts only `true` and `false` as the value of the marker. Any other value, such as `"true"`, `yes`, `1` or `null`, is an error that says where the marker is and how to fix it. `--exclude KEY=true` has the same rule. `--exclude KEY` with a different `VALUE`, and `--strip KEY`, accept any value.
-- Interfaces and members accept `x-` keys that `--exclude` or `--strip` names. Any other unknown key is still an error.
+- `--only-marked KEY` keeps only the endpoints that have a marker you name, such as `x-published: true`, and the components and tags that they use. An endpoint with no marker is left out, with a warning. See "Compiling one source into several specs" in the README.
+- `--remove-marker KEY` keeps every endpoint and removes only the marker.
 
 ### Changed
 
