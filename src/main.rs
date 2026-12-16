@@ -6,9 +6,9 @@
 #![warn(missing_docs, clippy::missing_docs_in_private_items)]
 
 use anyhow::{Context, Result};
+use clap::Parser;
 use log::{debug, trace};
 use std::{fs::File, io, path::PathBuf, process};
-use structopt::StructOpt;
 
 mod openapi;
 mod parse_error;
@@ -21,35 +21,38 @@ use openapi::{
 use crate::openapi::included_files::resolve_included_files;
 
 /// Command-line options.
-#[derive(Debug, StructOpt)]
-#[structopt(about = "Update OpenAPI schema with POST, PUT, etc., specific types")]
+#[derive(Debug, Parser)]
+#[command(
+    version,
+    about = "Update OpenAPI schema with POST, PUT, etc., specific types"
+)]
 struct Opt {
     /// Input file in YAML format.
     input: PathBuf,
 
     /// Optional output file name. Defaults to standard output.
-    #[structopt(short = "o", long = "out-file")]
+    #[arg(short = 'o', long = "out-file")]
     output: Option<PathBuf>,
 
     /// Do not introduce `type: "null"` in the output. Instead, use `nullable:
     /// true` and set `openapi: "3.0.0"` in the output.
-    #[structopt(long = "use-nullable-for-merge-patch", alias = "avoid-type-null")]
+    #[arg(long = "use-nullable-for-merge-patch", alias = "avoid-type-null")]
     use_nullable_for_merge_patch: bool,
 
     /// Remove every part marked with KEY, or with KEY=VALUE. VALUE defaults to
     /// `true`. With KEY alone, any marker value except `true` and `false` is an
     /// error. KEY must start with `x-`. May be repeated.
-    #[structopt(long = "exclude", value_name = "KEY[=VALUE]", number_of_values = 1)]
+    #[arg(long = "exclude", value_name = "KEY[=VALUE]")]
     exclude: Vec<Exclusion>,
 
     /// Keep every part marked with KEY, and remove only the KEY. KEY must start
     /// with `x-`. May be repeated.
-    #[structopt(long = "strip", value_name = "KEY", number_of_values = 1)]
+    #[arg(long = "strip", value_name = "KEY")]
     strip: Vec<MarkerKey>,
 
     /// Fail, instead of warning, when a kept component was used only by parts
     /// that `--exclude` removed.
-    #[structopt(long = "fail-on-unused")]
+    #[arg(long = "fail-on-unused")]
     fail_on_unused: bool,
 }
 
@@ -58,7 +61,7 @@ struct Opt {
 fn main() {
     env_logger::init();
 
-    let opt = Opt::from_args();
+    let opt = Opt::parse();
     debug!("Command-line options: {:?}source", opt);
     if let Err(err) = run(&opt) {
         eprintln!("ERROR: {}", err);

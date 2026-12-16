@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 ### Changed
 
 - Output is written with `serde_yaml` 0.9 instead of 0.8. YAML 1.2 parsers read the same data, but the text is formatted differently: single quotes instead of double quotes, block scalars for multi-line strings, and list items indented to their key. Strings such as `yes`, `no`, `12:30` and `2021-10-05T14:48:00.000Z` are no longer quoted, so YAML 1.1 parsers such as PyYAML read them as other types.
+- A command-line usage error, such as an unknown flag, now exits with 2 instead of 1. An error in the input file still exits with 1. The text of `--help` and of usage errors is also different, because the command line now uses `clap` 4 instead of `structopt`.
 
 ### Fixed
 
