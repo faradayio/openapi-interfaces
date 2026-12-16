@@ -14,7 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Changed
 
-- Output is written with `serde_yaml` 0.9 instead of 0.8. The parsed output is the same, but the text is formatted differently: single quotes instead of double quotes, block scalars for multi-line strings, no `---` at the start, and list items indented to their key.
+- Output is written with `serde_yaml` 0.9 instead of 0.8. The parsed output is the same, but the text is formatted differently: single quotes instead of double quotes, block scalars for multi-line strings, and list items indented to their key.
 
 ### Fixed
 
