@@ -102,6 +102,8 @@ jobs:
         id: package_binaries
         env:
           TARGET: ${{ matrix.target }}
+        # For a pull request, `GITHUB_REF_NAME` contains a slash, which a file name
+        # cannot contain. So take the last part of `GITHUB_REF`.
         run: |
           version="${GITHUB_REF##*/}"
           version="${version#v}"
@@ -134,15 +136,26 @@ jobs:
           pattern: release-*
           path: release_files
           merge-multiple: true
-      - name: Extract release body from CHANGELOG.md
-        # Use `clparse` to parse `CHANGELOG.md` and extract release notes.
+      - name: Extract release version
         run: |
-          curl -fsSLO https://github.com/marcaddeo/clparse/releases/download/0.8.0/clparse-0.8.0-x86_64-unknown-linux-musl.tar.gz
-          tar xzf clparse*.tar.gz
+          echo "RELEASE_VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+      - name: Extract release body from CHANGELOG.md
+        env:
+          CLPARSE_SHA256: 2c3ef4cf7127e660981c553565354777efbe85de44cd0369a2b6deddbabc7a02
+        run: |
+          set -o pipefail
+          archive=clparse-0.8.0-x86_64-unknown-linux-musl.tar.gz
+          curl -fsSLO "https://github.com/marcaddeo/clparse/releases/download/0.8.0/$archive"
+          echo "$CLPARSE_SHA256  $archive" | sha256sum --check
+          tar xzf "$archive"
           sudo cp clparse /usr/local/bin
           rm -rf clparse*
-          clparse -f json CHANGELOG.md | \
-            jq --arg version "${GITHUB_REF_NAME#v}" '.releases[] | select(.version == $version) | { title: "", description: "", releases: [.] }' | \
+          clparse -f json CHANGELOG.md > changelog.json
+          if ! jq -e 'any(.releases[]; .version == env.RELEASE_VERSION)' changelog.json > /dev/null; then
+            echo "::error file=CHANGELOG.md::CHANGELOG.md has no entry for $RELEASE_VERSION. Add one, commit it, and tag that commit."
+            exit 1
+          fi
+          jq '.releases[] | select(.version == env.RELEASE_VERSION) | { title: "", description: "", releases: [.] }' changelog.json | \
             clparse - | \
             tail -n +3 > RELEASE_BODY.md
       # `gh` creates a draft, uploads the files, and then publishes the release.
@@ -150,4 +163,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" release_files/*.zip --verify-tag --title "${GITHUB_REF_NAME#v}" --notes-file RELEASE_BODY.md
+          options=(--verify-tag --title "$RELEASE_VERSION" --notes-file RELEASE_BODY.md)
+          # A hyphen marks a prerelease, such as 0.5.0-rc.1. GitHub never shows a
+          # prerelease as "Latest".
+          if [[ "$RELEASE_VERSION" == *-* ]]; then
+            options+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" release_files/*.zip "${options[@]}"
