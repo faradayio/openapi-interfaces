@@ -14,7 +14,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Changed
 
-- Output is written with `serde_yaml` 0.9 instead of 0.8. The parsed output is the same, but the text is formatted differently: single quotes instead of double quotes, block scalars for multi-line strings, and list items indented to their key.
+- Output is written with `serde_yaml` 0.9 instead of 0.8. YAML 1.2 parsers read the same data, but the text is formatted differently: single quotes instead of double quotes, block scalars for multi-line strings, and list items indented to their key. Strings such as `yes`, `no`, `12:30` and `2021-10-05T14:48:00.000Z` are no longer quoted, so YAML 1.1 parsers such as PyYAML read them as other types.
 
 ### Fixed
 
