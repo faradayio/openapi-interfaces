@@ -640,7 +640,7 @@ impl Walk<'_> {
                 w.schema(path, sub)
             });
             if *key == "properties" && !removed.is_empty() {
-                remove_required(schema, &removed);
+                remove_property_names(schema, &removed);
             }
         }
     }
@@ -819,15 +819,42 @@ fn include_chain<'a>(
     chain
 }
 
-/// Remove `names` from the `required` list of `schema`, and drop the list if
-/// it is then empty.
-fn remove_required(schema: &mut Value, names: &[String]) {
-    let map = schema.as_object_mut().expect("schema is a mapping");
-    if let Some(Value::Array(required)) = map.get_mut("required") {
-        required.retain(|r| !names.iter().any(|n| Some(n.as_str()) == r.as_str()));
-        if required.is_empty() {
-            map.remove("required");
+/// Remove the properties `names` from the keywords of `schema` that refer to
+/// properties by name, and drop each keyword that is then empty.
+fn remove_property_names(schema: &mut Value, names: &[String]) {
+    let is_removed = |name: &str| names.iter().any(|n| n == name);
+    let remove_from_list = |list: &mut Value| {
+        if let Value::Array(list) = list {
+            list.retain(|name| !name.as_str().is_some_and(is_removed));
         }
+    };
+
+    let map = schema.as_object_mut().expect("schema is a mapping");
+    if let Some(required) = map.get_mut("required") {
+        remove_from_list(required);
+    }
+    if let Some(Value::Object(dependents)) = map.get_mut("dependentRequired") {
+        dependents.retain(|name, required| {
+            remove_from_list(required);
+            !is_removed(name) && !is_empty(required)
+        });
+    }
+    if let Some(Value::Object(dependents)) = map.get_mut("dependentSchemas") {
+        dependents.retain(|name, _| !is_removed(name));
+    }
+    for keyword in ["required", "dependentRequired", "dependentSchemas"] {
+        if map.get(keyword).is_some_and(is_empty) {
+            map.remove(keyword);
+        }
+    }
+}
+
+/// Is `node` a list or mapping with nothing in it?
+fn is_empty(node: &Value) -> bool {
+    match node {
+        Value::Array(list) => list.is_empty(),
+        Value::Object(map) => map.is_empty(),
+        _ => false,
     }
 }
 

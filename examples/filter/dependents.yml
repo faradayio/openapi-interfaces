@@ -1,0 +1,41 @@
+# An excluded property that other schema keywords name. Compiling with
+# `--exclude x-internal` gives `dependents_expected.yml`.
+
+openapi: "3.1.0"
+info:
+  title: Dependents
+paths: {}
+components:
+  schemas:
+    Payment:
+      type: object
+      properties:
+        card:
+          type: string
+        address:
+          type: string
+        riskScore:
+          x-internal: true
+          type: number
+      dependentRequired:
+        address: [riskScore]
+        card: [address, riskScore]
+        riskScore: [card]
+      dependentSchemas:
+        card:
+          description: Kept.
+        riskScore:
+          description: Removed with the property.
+    Account:
+      type: object
+      properties:
+        id:
+          type: string
+        flag:
+          x-internal: true
+          type: string
+      dependentRequired:
+        flag: [id]
+      dependentSchemas:
+        flag:
+          description: Removed with the property.

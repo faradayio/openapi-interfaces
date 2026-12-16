@@ -384,6 +384,15 @@ fn dotted_mapping_names_and_percent_encoded_refs_are_checked() {
 }
 
 #[test]
+fn an_excluded_property_also_leaves_its_schemas_dependent_keywords() {
+    assert_compiles_like(
+        "examples/filter/dependents.yml",
+        &excluding(&["x-internal"]),
+        "examples/filter/dependents_expected.yml",
+    );
+}
+
+#[test]
 fn an_x_key_on_a_member_that_no_flag_names_is_an_error() {
     for filter in [Filter::default(), excluding(&["x-audience=staff"])] {
         let error = error_from("examples/filter/split_spec.yml", &filter);
