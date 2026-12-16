@@ -179,8 +179,12 @@ impl Filter {
 
     /// Is `key` named by any flag?
     fn names(&self, key: &str) -> bool {
-        self.exclude.iter().any(|e| e.key.0 == key)
-            || self.strip.iter().any(|s| s.0 == key)
+        self.exclude.iter().any(|e| e.key.0 == key) || self.strips(key)
+    }
+
+    /// Is `key` named by `--strip`?
+    fn strips(&self, key: &str) -> bool {
+        self.strip.iter().any(|s| s.0 == key)
     }
 
     /// The first exclusion marker on `node`, if any.
@@ -209,7 +213,7 @@ impl OpenApi {
         };
         walk.document(&mut filtered);
         walk.check_unsupported(&filtered);
-        strip_keys(&mut filtered, &filter.strip);
+        strip_keys(&mut filtered, filter);
         walk.check_references(&original, &filtered);
         walk.check_interfaces(&filtered);
         if !walk.problems.is_empty() {
@@ -924,17 +928,22 @@ fn visit_entries(
     }
 }
 
-/// Remove `keys` from every part of `doc`.
-fn strip_keys(doc: &mut Value, keys: &[MarkerKey]) {
+/// Remove the keys that `--strip` names from every part of `doc`. Beside `$ref`
+/// and `$interface`, which allow no `x-` keys, remove every key a flag names.
+fn strip_keys(doc: &mut Value, filter: &Filter) {
     let mut marked = vec![];
     visit_parts(doc, &Path::default(), &mut |path, part| {
-        if keys.iter().any(|key| part.contains_key(&key.0)) {
-            marked.push(path.clone());
+        let is_reference =
+            part.contains_key("$ref") || part.contains_key("$interface");
+        for key in part.keys() {
+            if filter.strips(key) || (is_reference && filter.names(key)) {
+                marked.push((path.clone(), key.clone()));
+            }
         }
     });
-    for path in marked {
+    for (path, key) in marked {
         if let Some(Value::Object(part)) = path.lookup_mut(doc) {
-            part.retain(|key, _| !keys.iter().any(|k| k.0 == *key));
+            part.remove(&key);
         }
     }
 }

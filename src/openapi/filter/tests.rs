@@ -355,6 +355,15 @@ fn a_component_that_a_kept_webhook_uses_is_not_unused() {
 }
 
 #[test]
+fn a_marker_beside_a_reference_is_removed_when_its_value_does_not_match() {
+    assert_compiles_like(
+        "examples/filter/beside_ref.yml",
+        &excluding(&["x-stage=beta"]),
+        "examples/filter/beside_ref_expected.yml",
+    );
+}
+
+#[test]
 fn an_x_key_on_a_member_that_no_flag_names_is_an_error() {
     for filter in [Filter::default(), excluding(&["x-audience=staff"])] {
         let error = error_from("examples/filter/split_spec.yml", &filter);

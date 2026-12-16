@@ -1,0 +1,46 @@
+# Markers beside `$ref` and `$interface` whose value does not exclude the part.
+# Compiling with `--exclude x-stage=beta` gives `beside_ref_expected.yml`.
+
+openapi: "3.1.0"
+info:
+  title: Markers beside references
+paths:
+  /widgets:
+    get:
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+          x-stage: ga
+      responses:
+        200:
+          description: A widget.
+          content:
+            application/json:
+              schema:
+                $interface: Widget
+                x-stage: ga
+components:
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+  schemas:
+    Name:
+      type: string
+    Person:
+      type: object
+      properties:
+        name:
+          $ref: "#/components/schemas/Name"
+          x-stage: ga
+        nickname:
+          $ref: "#/components/schemas/Name"
+          x-stage: beta
+  interfaces:
+    Widget:
+      members:
+        id:
+          required: true
+          schema:
+            type: string

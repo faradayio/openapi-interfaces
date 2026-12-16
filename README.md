@@ -170,6 +170,6 @@ Filtering fails, listing every problem at once, when a kept part refers to an ex
 
 ### `x-` keys on interfaces and members
 
-Interfaces and members are not part of the output, so an `x-` key on one has nowhere to go. A key that `--exclude` or `--strip` names is a marker and never appears in the output, even when its value does not exclude the part. Any other `x-` key on an interface or member is an error, so a misspelled marker such as `x-interal` is caught instead of being ignored. Other unknown keys are errors, as before. Elsewhere in the spec, `x-` keys are passed through to the output as usual unless `--strip` names them.
+Interfaces and members are not part of the output, so an `x-` key on one has nowhere to go. A key that `--exclude` or `--strip` names is a marker and never appears in the output, even when its value does not exclude the part. Any other `x-` key on an interface or member is an error, so a misspelled marker such as `x-interal` is caught instead of being ignored. Other unknown keys are errors, as before. `$ref` and `$interface` allow no `x-` keys beside them, so a key that either flag names is always removed there. Elsewhere in the spec, `x-` keys are passed through to the output as usual unless `--strip` names them.
 
 With neither `--exclude` nor `--strip`, the output is the same as before these flags existed.
