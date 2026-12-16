@@ -26,13 +26,13 @@ jobs:
       upload_url: ${{ steps.create_release.outputs.upload_url }}
     steps:
       # Checks-out your repository under $GITHUB_WORKSPACE, so your job can access it
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v7
       - name: Extract release version
         id: extract_release_version
         run: |
           release_version="$(echo '${{ github.ref }}' | sed 's,^.*/\([^/]*\)$,\1,; s,^v,,' )"
           echo Release version: $release_version
-          echo "::set-output name=release_version::$release_version"
+          echo "release_version=$release_version" >> "$GITHUB_OUTPUT"
       - name: Extract release body from CHANGELOG.md
         id: extract_release_body
         if: ${{ startsWith(github.ref, 'refs/tags/v') }}
@@ -76,11 +76,11 @@ jobs:
             cargo: cross
             os: ubuntu-latest
           - target: x86_64-apple-darwin
-            host: x86_64-apple-darwin
+            host: aarch64-apple-darwin
             cargo: cargo
             os: macos-latest
           - target: aarch64-apple-darwin
-            host: x86_64-apple-darwin
+            host: aarch64-apple-darwin
             cargo: cargo
             os: macos-latest
 
@@ -93,16 +93,14 @@ jobs:
         run: |
           brew install automake
       - name: Install Rust toolchain
-        uses: actions-rs/toolchain@v1
+        # We track latest stable Rust instead of hardcoding it because it
+        # virtually never breaks old code.
+        uses: dtolnay/rust-toolchain@stable
         with:
-          profile: minimal
-          # We track latest stable Rust instead of hardcoding it because it
-          # virtually never breaks old code.
-          toolchain: stable
           components: rustfmt, clippy
-          target: ${{ matrix.target }}
+          targets: ${{ matrix.target }}
       # Checks-out your repository under $GITHUB_WORKSPACE, so your job can access it
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
       - name: Check source formatting and warnings
@@ -111,7 +109,7 @@ jobs:
           cargo clippy -- -D warnings
       - name: Check policy
         run: |
-          version=0.11.0
+          version=0.22.3
           basename=cargo-deny-$version-${{ matrix.host }}
           curl -fLO https://github.com/EmbarkStudios/cargo-deny/releases/download/$version/$basename.tar.gz
           tar xf $basename.tar.gz
@@ -145,7 +143,7 @@ jobs:
         run: |
           release_file=openapi-interfaces_${{ needs.create_release.outputs.release_version }}_${{ matrix.target }}.zip
           zip -j $release_file target/${{ matrix.target }}/release/openapi-interfaces
-          echo "::set-output name=release_file::$release_file"
+          echo "release_file=$release_file" >> "$GITHUB_OUTPUT"
       - name: Upload Release Asset
         if: ${{ startsWith(github.ref, 'refs/tags/v') }}
         uses: actions/upload-release-asset@v1

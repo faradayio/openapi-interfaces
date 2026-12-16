@@ -6,9 +6,9 @@
 #![warn(missing_docs, clippy::missing_docs_in_private_items)]
 
 use anyhow::{Context, Result};
+use clap::Parser;
 use log::{debug, trace};
 use std::{fs::File, io, path::PathBuf, process};
-use structopt::StructOpt;
 
 mod openapi;
 mod parse_error;
@@ -18,19 +18,22 @@ use openapi::{OpenApi, Scope, Transpile};
 use crate::openapi::included_files::resolve_included_files;
 
 /// Command-line options.
-#[derive(Debug, StructOpt)]
-#[structopt(about = "Update OpenAPI schema with POST, PUT, etc., specific types")]
+#[derive(Debug, Parser)]
+#[command(
+    version,
+    about = "Update OpenAPI schema with POST, PUT, etc., specific types"
+)]
 struct Opt {
     /// Input file in YAML format.
     input: PathBuf,
 
     /// Optional output file name. Defaults to standard output.
-    #[structopt(short = "o", long = "out-file")]
+    #[arg(short = 'o', long = "out-file")]
     output: Option<PathBuf>,
 
     /// Do not introduce `type: "null"` in the output. Instead, use `nullable:
     /// true` and set `openapi: "3.0.0"` in the output.
-    #[structopt(long = "use-nullable-for-merge-patch", alias = "avoid-type-null")]
+    #[arg(long = "use-nullable-for-merge-patch", alias = "avoid-type-null")]
     use_nullable_for_merge_patch: bool,
 }
 
@@ -39,7 +42,7 @@ struct Opt {
 fn main() {
     env_logger::init();
 
-    let opt = Opt::from_args();
+    let opt = Opt::parse();
     debug!("Command-line options: {:?}source", opt);
     if let Err(err) = run(&opt) {
         eprintln!("ERROR: {}", err);

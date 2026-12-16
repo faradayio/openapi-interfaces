@@ -220,7 +220,7 @@ impl Transpile for Interfaces {
                 if schemas.insert(schema_name.clone(), schema).is_some() {
                     return Err(format_err!(
                         "generated multiple schemas named {:?}",
-                        &schema_name
+                        schema_name
                     ));
                 }
             }
