@@ -331,6 +331,19 @@ fn a_part_named_like_a_keyword_is_still_checked_for_references() {
 }
 
 #[test]
+fn a_misspelled_marker_on_included_additional_members_is_an_error() {
+    let error = error_from(
+        "examples/filter/misspelled_additional_members.yml",
+        &excluding(&["x-internal"]),
+    );
+    assert!(
+        error.contains("`components.interfaces.Derived.additionalMembers` has `x-interal`, but no `--exclude` or `--strip` flag names it."),
+        "{}",
+        error
+    );
+}
+
+#[test]
 fn an_x_key_on_a_member_that_no_flag_names_is_an_error() {
     for filter in [Filter::default(), excluding(&["x-audience=staff"])] {
         let error = error_from("examples/filter/split_spec.yml", &filter);

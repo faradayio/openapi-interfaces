@@ -1,0 +1,21 @@
+# A misspelled marker on the `additionalMembers` of an interface that uses
+# `$includes`. This never compiles.
+
+openapi: "3.1.0"
+info:
+  title: Misspelled marker
+paths: {}
+components:
+  interfaces:
+    Base:
+      members:
+        id:
+          required: true
+          schema:
+            type: string
+    Derived:
+      $includes: Base
+      additionalMembers:
+        x-interal: true
+        schema:
+          type: string

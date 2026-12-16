@@ -207,6 +207,14 @@ impl Interfaces {
                             }
                         }
                     }
+                    if let Some(Value::Object(member)) =
+                        includes.merge_patch.get("additionalMembers")
+                    {
+                        report(
+                            &format!("{}.additionalMembers", path),
+                            &mut member.keys(),
+                        );
+                    }
                 }
             }
         }
