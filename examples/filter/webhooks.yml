@@ -1,0 +1,29 @@
+# A schema that a kept webhook and an excluded operation use. Compiling with
+# `--exclude x-internal` gives no warning, because the webhook still uses it.
+
+openapi: "3.1.0"
+info:
+  title: Webhooks
+paths:
+  /events:
+    get:
+      x-internal: true
+      responses:
+        200:
+          description: The events.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Event"
+webhooks:
+  created:
+    post:
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Event"
+components:
+  schemas:
+    Event:
+      type: string

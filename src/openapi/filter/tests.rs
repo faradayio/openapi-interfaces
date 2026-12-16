@@ -344,6 +344,17 @@ fn a_misspelled_marker_on_included_additional_members_is_an_error() {
 }
 
 #[test]
+fn a_component_that_a_kept_webhook_uses_is_not_unused() {
+    let filter = Filter {
+        fail_on_unused: true,
+        ..excluding(&["x-internal"])
+    };
+    let (output, warnings) = compile("examples/filter/webhooks.yml", &filter).unwrap();
+    assert!(output.components.schemas.contains_key("Event"));
+    assert_eq!(warnings, Vec::<String>::new());
+}
+
+#[test]
 fn an_x_key_on_a_member_that_no_flag_names_is_an_error() {
     for filter in [Filter::default(), excluding(&["x-audience=staff"])] {
         let error = error_from("examples/filter/split_spec.yml", &filter);

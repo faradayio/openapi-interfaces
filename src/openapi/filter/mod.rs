@@ -1001,29 +1001,20 @@ fn part_references(
 
 /// The components that each part of a document refers to, directly.
 ///
-/// A part is a component, or a root: an operation or the top-level `security`.
+/// Each user is a component, or a root: anything outside `components`, such as an
+/// operation or a webhook.
 struct Uses(BTreeMap<Path, BTreeSet<Path>>);
 
 impl Uses {
-    /// Find what every operation and component in `doc` uses.
+    /// Find what every root and component in `doc` uses.
     fn of(doc: &Value) -> Uses {
         let mut uses = BTreeMap::<Path, BTreeSet<Path>>::new();
         for (from, target) in collect_references(doc) {
-            let user = match from.0.as_slice() {
-                [Segment::Key(p), item, method, ..] if p == "paths" => {
-                    Some(Path(vec![
-                        Segment::Key(p.clone()),
-                        item.clone(),
-                        method.clone(),
-                    ]))
-                }
-                [Segment::Key(s), ..] if s == "security" => {
-                    Some(Path::of(&["security"]))
-                }
-                _ => from.component(),
-            };
-            let target = resolve_interface_schema(doc, target).component();
-            if let (Some(user), Some(target)) = (user, target) {
+            // An operation is three steps deep, as in `paths["/widgets"].get`.
+            let user = from
+                .component()
+                .unwrap_or_else(|| Path(from.0.iter().take(3).cloned().collect()));
+            if let Some(target) = resolve_interface_schema(doc, target).component() {
                 uses.entry(user).or_default().insert(target);
             }
         }
