@@ -364,6 +364,26 @@ fn a_marker_beside_a_reference_is_removed_when_its_value_does_not_match() {
 }
 
 #[test]
+fn dotted_mapping_names_and_percent_encoded_refs_are_checked() {
+    let error = error_from(
+        "examples/filter/unusual_references.yml",
+        &excluding(&["x-internal"]),
+    );
+    for problem in [
+        r#"`components.schemas.Pet.discriminator.mapping.dog` refers to `components.schemas["Dog.v1"]`, which `x-internal: true` excludes."#,
+        r#"`components.schemas.Kennel.properties.resident` refers to `components.schemas["Big Dog"]`, which `x-internal: true` excludes."#,
+    ] {
+        assert!(
+            error.contains(problem),
+            "missing {:?} in:\n{}",
+            problem,
+            error
+        );
+    }
+    assert!(error.contains("left 2 problem(s)"), "{}", error);
+}
+
+#[test]
 fn an_x_key_on_a_member_that_no_flag_names_is_an_error() {
     for filter in [Filter::default(), excluding(&["x-audience=staff"])] {
         let error = error_from("examples/filter/split_spec.yml", &filter);

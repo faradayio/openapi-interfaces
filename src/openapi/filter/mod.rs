@@ -839,13 +839,44 @@ fn component_path(section: &str, name: &str) -> Path {
 /// A local `$ref` value, as a path. Returns `None` for a reference to another
 /// file.
 fn ref_path(reference: &str) -> Option<Path> {
-    reference.strip_prefix('#').map(Path::from_pointer)
+    let fragment = reference.strip_prefix('#')?;
+    Some(Path::from_pointer(&percent_decode(fragment)))
+}
+
+/// Decode `%20` and the like, as they appear in a URI fragment. Leaves anything
+/// that is not a valid escape as it is.
+fn percent_decode(text: &str) -> String {
+    let mut decoded = vec![];
+    let mut rest = text.as_bytes();
+    while let Some((&byte, after)) = rest.split_first() {
+        let escaped = match (byte, after) {
+            (b'%', [high, low, ..]) => hex_digit(*high).zip(hex_digit(*low)),
+            _ => None,
+        };
+        match escaped {
+            Some((high, low)) => {
+                decoded.push(high * 16 + low);
+                rest = &after[2..];
+            }
+            None => {
+                decoded.push(byte);
+                rest = after;
+            }
+        }
+    }
+    String::from_utf8_lossy(&decoded).into_owned()
+}
+
+/// The value of an ASCII hexadecimal digit.
+fn hex_digit(byte: u8) -> Option<u8> {
+    char::from(byte).to_digit(16).map(|digit| digit as u8)
 }
 
 /// A discriminator mapping value, which may be a `$ref` value or a bare schema
-/// name, as a path.
+/// name, as a path. A file name such as `dog.json` looks like a schema name, so
+/// the path may not exist.
 fn mapping_path(target: &str) -> Option<Path> {
-    if target.contains('#') || target.contains('/') || target.contains('.') {
+    if target.contains('#') {
         ref_path(target)
     } else {
         Some(component_path("schemas", target))
