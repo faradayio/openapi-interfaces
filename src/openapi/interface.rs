@@ -170,7 +170,8 @@ impl Interfaces {
     /// misspelled marker such as `x-interal` is not silently ignored.
     fn check_no_extensions(&self) -> Result<()> {
         let mut problems = vec![];
-        let mut report = |path: &str, keys: &mut dyn Iterator<Item = &String>| {
+        let mut report = |path: &str, part: &Value| {
+            let keys = part.as_object().into_iter().flat_map(Map::keys);
             for key in keys.filter(|key| key.starts_with("x-")) {
                 problems.push(format!(
                     "`{path}` has `{key}`, but no `--exclude` or `--strip` flag names it. Add `--strip {key}` or `--exclude {key}`, or remove it."
@@ -178,44 +179,16 @@ impl Interfaces {
             }
         };
         for (name, interface) in &self.0 {
-            let path = format!("components.interfaces.{}", name);
-            let member_path = |member: &str| format!("{}.members.{}", path, member);
-            match interface {
-                Interface::Basic(basic) => {
-                    report(&path, &mut basic.extensions.keys());
-                    for (name, member) in &basic.members {
-                        report(&member_path(name), &mut member.extensions.keys());
-                    }
-                    if let Some(member) = &basic.additional_members {
-                        report(
-                            &format!("{}.additionalMembers", path),
-                            &mut member.extensions.keys(),
-                        );
-                    }
-                }
-                Interface::OneOf(one_of) => {
-                    report(&path, &mut one_of.extensions.keys());
-                }
-                Interface::Includes(includes) => {
-                    report(&path, &mut includes.merge_patch.keys());
-                    if let Some(Value::Object(members)) =
-                        includes.merge_patch.get("members")
-                    {
-                        for (name, member) in members {
-                            if let Value::Object(member) = member {
-                                report(&member_path(name), &mut member.keys());
-                            }
-                        }
-                    }
-                    if let Some(Value::Object(member)) =
-                        includes.merge_patch.get("additionalMembers")
-                    {
-                        report(
-                            &format!("{}.additionalMembers", path),
-                            &mut member.keys(),
-                        );
-                    }
-                }
+            let path = format!("components.interfaces.{name}");
+            // Every kind of interface has the same shape when serialized.
+            let interface = serde_json::to_value(interface)?;
+            report(&path, &interface);
+            let members = interface.get("members").and_then(Value::as_object);
+            for (name, member) in members.into_iter().flatten() {
+                report(&format!("{path}.members.{name}"), member);
+            }
+            if let Some(member) = interface.get("additionalMembers") {
+                report(&format!("{path}.additionalMembers"), member);
             }
         }
         if problems.is_empty() {

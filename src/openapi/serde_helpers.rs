@@ -1,7 +1,7 @@
 //! Tools to help make `serde` and `serde_yaml` a bit better suited for our
 //! purposes.
 
-use std::{collections::BTreeMap, marker::PhantomData, ops::Deref};
+use std::{collections::BTreeMap, marker::PhantomData};
 
 use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize};
 use serde_json::Value;
@@ -86,14 +86,6 @@ pub trait KnownFields {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(transparent)]
 pub struct Extensions<T>(BTreeMap<String, Value>, PhantomData<fn() -> T>);
-
-impl<T> Deref for Extensions<T> {
-    type Target = BTreeMap<String, Value>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
 
 impl<'de, T: KnownFields> Deserialize<'de> for Extensions<T> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
