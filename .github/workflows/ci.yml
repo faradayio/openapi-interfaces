@@ -28,20 +28,16 @@ jobs:
       matrix:
         # target: Official name of system to compile for.
         # host: Official name of system doing the compiling.
-        # cargo: Should we use regular cargo, or the cross wrapper for cross-compiling?
         # os: GitHub CI OS image to use on runner.
         include:
           - target: x86_64-unknown-linux-musl
             host: x86_64-unknown-linux-musl
-            cargo: cross
             os: ubuntu-latest
           - target: x86_64-apple-darwin
             host: aarch64-apple-darwin
-            cargo: cargo
             os: macos-latest
           - target: aarch64-apple-darwin
             host: aarch64-apple-darwin
-            cargo: cargo
             os: macos-latest
 
     runs-on: ${{ matrix.os }}
@@ -79,19 +75,11 @@ jobs:
       - name: Test
         run: |
           cargo test
-      - name: Install cargo cross (if needed)
-        if: ${{ matrix.cargo == 'cross' }}
-        # Note that this will not work for Rust programs using openssl or libpq.
-        run: |
-          version=v0.2.1
-          basename=cross-$version-${{ matrix.host }}
-          curl -fLO https://github.com/rust-embedded/cross/releases/download/$version/$basename.tar.gz
-          tar xf $basename.tar.gz
-          mv cross /usr/local/bin/
-          rm -rf $basename.tar.gz
+      # Cargo alone can build the static Linux binary, because no dependency has C
+      # code. A dependency on openssl or libpq would need more than this.
       - name: Build binaries
         run: |
-          ${{ matrix.cargo }} build --release --target ${{ matrix.target }}
+          cargo build --release --target ${{ matrix.target }}
       # If we have a code-signing identity, we could use it like this.
       #
       # - name: Sign binaries (if needed)
