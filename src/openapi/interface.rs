@@ -47,7 +47,7 @@ pub enum InterfaceVariant {
 }
 
 /// All interface variants.
-const INTERFACE_VARIANTS: &[InterfaceVariant] = &[
+pub(super) const INTERFACE_VARIANTS: &[InterfaceVariant] = &[
     InterfaceVariant::Get,
     InterfaceVariant::Post,
     InterfaceVariant::Put,
@@ -170,56 +170,40 @@ impl Interfaces {
     /// misspelled marker such as `x-interal` is not silently ignored.
     fn check_no_extensions(&self) -> Result<()> {
         let mut problems = vec![];
-        let mut report = |path: String, key: &str| {
-            problems.push(format!(
-                "`{path}` has `{key}`, but no `--exclude` or `--strip` flag names it. Add `--strip {key}` or `--exclude {key}`, or remove it."
-            ))
+        let mut report = |path: &str, keys: &mut dyn Iterator<Item = &String>| {
+            for key in keys.filter(|key| key.starts_with("x-")) {
+                problems.push(format!(
+                    "`{path}` has `{key}`, but no `--exclude` or `--strip` flag names it. Add `--strip {key}` or `--exclude {key}`, or remove it."
+                ));
+            }
         };
         for (name, interface) in &self.0 {
             let path = format!("components.interfaces.{}", name);
             let member_path = |member: &str| format!("{}.members.{}", path, member);
             match interface {
                 Interface::Basic(basic) => {
-                    basic
-                        .extensions
-                        .keys()
-                        .for_each(|k| report(path.clone(), k));
-                    for (member_name, member) in &basic.members {
-                        member
-                            .extensions
-                            .keys()
-                            .for_each(|k| report(member_path(member_name), k));
+                    report(&path, &mut basic.extensions.keys());
+                    for (name, member) in &basic.members {
+                        report(&member_path(name), &mut member.extensions.keys());
                     }
                     if let Some(member) = &basic.additional_members {
-                        member.extensions.keys().for_each(|k| {
-                            report(format!("{}.additionalMembers", path), k)
-                        });
+                        report(
+                            &format!("{}.additionalMembers", path),
+                            &mut member.extensions.keys(),
+                        );
                     }
                 }
                 Interface::OneOf(one_of) => {
-                    one_of
-                        .extensions
-                        .keys()
-                        .for_each(|k| report(path.clone(), k));
+                    report(&path, &mut one_of.extensions.keys());
                 }
                 Interface::Includes(includes) => {
-                    let extension_keys = |map: &Map<String, Value>| {
-                        map.keys()
-                            .filter(|k| k.starts_with("x-"))
-                            .cloned()
-                            .collect::<Vec<_>>()
-                    };
-                    for k in extension_keys(&includes.merge_patch) {
-                        report(path.clone(), &k);
-                    }
+                    report(&path, &mut includes.merge_patch.keys());
                     if let Some(Value::Object(members)) =
                         includes.merge_patch.get("members")
                     {
-                        for (member_name, member) in members {
+                        for (name, member) in members {
                             if let Value::Object(member) = member {
-                                for k in extension_keys(member) {
-                                    report(member_path(member_name), &k);
-                                }
+                                report(&member_path(name), &mut member.keys());
                             }
                         }
                     }

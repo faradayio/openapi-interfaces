@@ -21,7 +21,7 @@ use std::{
 use anyhow::{format_err, Error, Result};
 use serde_json::{Map, Value};
 
-use super::OpenApi;
+use super::{interface::INTERFACE_VARIANTS, ref_or::split_interface_ref, OpenApi};
 
 #[cfg(test)]
 mod tests;
@@ -58,9 +58,6 @@ const SCHEMA_MAP_KEYS: &[&str] = &[
     "patternProperties",
     "properties",
 ];
-
-/// Suffixes of the schemas that an interface compiles to.
-const INTERFACE_SCHEMA_SUFFIXES: &[&str] = &["", "Post", "Put", "MergePatch"];
 
 /// The key of a marker, such as `x-internal`. Always starts with `x-`, so it
 /// can never be confused with a key that OpenAPI or this tool defines.
@@ -186,7 +183,6 @@ impl OpenApi {
         let mut walk = Walk {
             filter,
             excluded: vec![],
-            excluded_members: BTreeMap::new(),
             problems: vec![],
         };
         walk.document(&mut filtered);
@@ -349,9 +345,6 @@ struct Walk<'a> {
     filter: &'a Filter,
     /// Every part we excluded.
     excluded: Vec<Excluded>,
-    /// Members excluded from each interface's own definition, by interface
-    /// name and member name. Values index `excluded`.
-    excluded_members: BTreeMap<String, BTreeMap<String, usize>>,
     /// Problems to report, all at once.
     problems: Vec<String>,
 }
@@ -362,8 +355,8 @@ impl Walk<'_> {
     fn strip(&self, node: &mut Value, every_named_key: bool) {
         if let Value::Object(map) = node {
             let filter = self.filter;
-            map.retain_keys(|key| {
-                !(filter.strip.iter().any(|s| s.0 == key)
+            map.retain(|key, _| {
+                !(filter.strip.iter().any(|s| s.0 == *key)
                     || (every_named_key && filter.names(key)))
             });
         }
@@ -393,27 +386,6 @@ impl Walk<'_> {
         }
     }
 
-    /// Filter the entries of `map`, which is at `path`, visiting each entry
-    /// that is kept. Returns the keys of the entries that were removed.
-    fn filter_entries(
-        &mut self,
-        map: &mut Map<String, Value>,
-        path: &Path,
-        mut visit: impl FnMut(&mut Self, &Path, &str, &mut Value),
-    ) -> Vec<String> {
-        let mut removed = vec![];
-        for (name, mut node) in std::mem::take(map) {
-            let node_path = path.key(&name);
-            if self.keep(&node_path, &node) {
-                visit(self, &node_path, &name, &mut node);
-                map.insert(name, node);
-            } else {
-                removed.push(name);
-            }
-        }
-        removed
-    }
-
     /// Filter the entries of the mapping at `key` in `parent`, visiting each
     /// entry that is kept. Removes the mapping if filtering empties it, unless
     /// `keep_empty`, and returns the keys of the entries that were removed.
@@ -423,13 +395,23 @@ impl Walk<'_> {
         parent_path: &Path,
         key: &str,
         keep_empty: bool,
-        visit: impl FnMut(&mut Self, &Path, &str, &mut Value),
+        mut visit: impl FnMut(&mut Self, &Path, &mut Value),
     ) -> Vec<String> {
         let map = match parent.get_mut(key) {
             Some(Value::Object(map)) => map,
             _ => return vec![],
         };
-        let removed = self.filter_entries(map, &parent_path.key(key), visit);
+        let path = parent_path.key(key);
+        let mut removed = vec![];
+        for (name, mut node) in std::mem::take(map) {
+            let node_path = path.key(&name);
+            if self.keep(&node_path, &node) {
+                visit(self, &node_path, &mut node);
+                map.insert(name, node);
+            } else {
+                removed.push(name);
+            }
+        }
         if !keep_empty && !removed.is_empty() && map.is_empty() {
             parent
                 .as_object_mut()
@@ -450,11 +432,11 @@ impl Walk<'_> {
         keep_empty: bool,
         mut visit: impl FnMut(&mut Self, &Path, &mut Value),
     ) {
-        let path = parent_path.key(key);
         let list = match parent.get_mut(key) {
             Some(Value::Array(list)) => list,
             _ => return,
         };
+        let path = parent_path.key(key);
         let before = list.len();
         for (index, mut node) in std::mem::take(list).into_iter().enumerate() {
             let node_path = path.index(index);
@@ -491,22 +473,16 @@ impl Walk<'_> {
     /// Filter the whole document.
     fn document(&mut self, doc: &mut Value) {
         let root = Path::default();
-        if let Some(Value::Object(paths)) = doc.get_mut("paths") {
-            let paths_path = root.key("paths");
-            for (name, mut item) in std::mem::take(paths) {
-                // Paths hold only operations, by method.
-                let mut emptied = false;
-                if let Value::Object(operations) = &mut item {
-                    let removed = self.filter_entries(
-                        operations,
-                        &paths_path.key(&name),
-                        |w, path, _, op| w.operation(path, op),
-                    );
-                    emptied = !removed.is_empty() && operations.is_empty();
-                }
-                if !emptied {
-                    paths.insert(name, item);
-                }
+        if let Some(paths) = doc.get_mut("paths") {
+            // Paths hold only operations, by method.
+            for name in keys_of(paths) {
+                self.retain_map(
+                    paths,
+                    &root.key("paths"),
+                    &name,
+                    false,
+                    |w, path, op| w.operation(path, op),
+                );
             }
         }
         if let Some(components) = doc.get_mut("components") {
@@ -516,26 +492,18 @@ impl Walk<'_> {
 
     /// Filter `components`. Any component in any section may be excluded.
     fn components(&mut self, path: &Path, components: &mut Value) {
-        let sections = match components.as_object() {
-            Some(map) => map.keys().cloned().collect::<Vec<_>>(),
-            None => return,
-        };
-        for section in sections {
-            self.retain_map(
-                components,
-                path,
-                &section,
-                false,
-                |w, path, name, node| match section.as_str() {
+        for section in keys_of(components) {
+            self.retain_map(components, path, &section, false, |w, path, node| {
+                match section.as_str() {
                     "schemas" => w.schema(path, node),
-                    "interfaces" => w.interface(path, name, node),
+                    "interfaces" => w.interface(path, node),
                     "responses" => w.response(path, node),
                     "parameters" => w.parameter(path, node),
                     "requestBodies" => w.request_body(path, node),
                     "headers" => w.header(path, node),
                     _ => w.strip(node, false),
-                },
-            );
+                }
+            });
         }
     }
 
@@ -548,7 +516,7 @@ impl Walk<'_> {
         self.visit_fixed(op, path, "requestBody", "the operation", |w, path, body| {
             w.request_body(path, body)
         });
-        self.retain_map(op, path, "responses", true, |w, path, _, response| {
+        self.retain_map(op, path, "responses", true, |w, path, response| {
             w.response(path, response)
         });
     }
@@ -572,7 +540,7 @@ impl Walk<'_> {
     fn response(&mut self, path: &Path, response: &mut Value) {
         self.strip(response, false);
         self.content(path, response);
-        self.retain_map(response, path, "headers", false, |w, path, _, header| {
+        self.retain_map(response, path, "headers", false, |w, path, header| {
             w.header(path, header)
         });
     }
@@ -588,8 +556,8 @@ impl Walk<'_> {
 
     /// Filter the media types in the `content` of `parent`.
     fn content(&mut self, path: &Path, parent: &mut Value) {
-        let path = path.key("content");
         if let Some(Value::Object(content)) = parent.get_mut("content") {
+            let path = path.key("content");
             for (name, media) in content.iter_mut() {
                 let media_path = path.key(name);
                 self.fixed(&media_path, media, "the operation, parameter or response");
@@ -636,10 +604,9 @@ impl Walk<'_> {
             });
         }
         for key in SCHEMA_MAP_KEYS {
-            let removed =
-                self.retain_map(schema, path, key, false, |w, path, _, sub| {
-                    w.schema(path, sub)
-                });
+            let removed = self.retain_map(schema, path, key, false, |w, path, sub| {
+                w.schema(path, sub)
+            });
             if *key == "properties" && !removed.is_empty() {
                 remove_required(schema, &removed);
             }
@@ -647,7 +614,7 @@ impl Walk<'_> {
     }
 
     /// Filter an interface.
-    fn interface(&mut self, path: &Path, name: &str, interface: &mut Value) {
+    fn interface(&mut self, path: &Path, interface: &mut Value) {
         self.strip(interface, true);
         if interface.get("$includes").is_some() {
             // This is a JSON Merge Patch over another interface, so we exclude
@@ -662,22 +629,14 @@ impl Walk<'_> {
                     if self.keep(&member_path, member) {
                         self.member(&member_path, member);
                     } else {
-                        self.record_member(name, member_name);
                         *member = Value::Null;
                     }
                 }
             }
         } else {
-            let removed = self.retain_map(
-                interface,
-                path,
-                "members",
-                false,
-                |w, path, _, member| w.member(path, member),
-            );
-            for member_name in removed {
-                self.record_member(name, &member_name);
-            }
+            self.retain_map(interface, path, "members", false, |w, path, member| {
+                w.member(path, member)
+            });
         }
         if let Some(additional) = interface.get_mut("additionalMembers") {
             let additional_path = path.key("additionalMembers");
@@ -693,14 +652,6 @@ impl Walk<'_> {
         self.retain_list(interface, path, "oneOf", true, |w, _, item| {
             w.strip(item, true)
         });
-    }
-
-    /// Remember that the last part we excluded was `member` of `interface`.
-    fn record_member(&mut self, interface: &str, member: &str) {
-        self.excluded_members
-            .entry(interface.to_owned())
-            .or_default()
-            .insert(member.to_owned(), self.excluded.len() - 1);
     }
 
     /// Filter an interface member.
@@ -742,43 +693,33 @@ impl Walk<'_> {
             Some(Value::Object(interfaces)) => interfaces,
             _ => return,
         };
-        // The base of each interface that uses `$includes`.
-        let base_of = |name: &str| -> Option<&str> {
-            interfaces.get(name)?.get("$includes")?.as_str()
-        };
-        // Members excluded from `name` or anything it includes, nearest first.
-        let excluded_in_chain = |name: &str, member: &str| -> Option<usize> {
-            let mut seen = BTreeSet::new();
-            let mut current = Some(name);
-            while let Some(name) = current {
-                if !seen.insert(name) {
-                    break;
-                }
-                if let Some(&index) =
-                    self.excluded_members.get(name).and_then(|m| m.get(member))
-                {
-                    return Some(index);
-                }
-                current = base_of(name);
-            }
-            None
+        // What excluded `member` from `name` or anything it includes, nearest
+        // first.
+        let excluded_in_chain = |name: &str, member: &str| -> Option<&Excluded> {
+            include_chain(interfaces, name)
+                .into_iter()
+                .find_map(|name| {
+                    let path = component_path("interfaces", name)
+                        .key("members")
+                        .key(member);
+                    self.excluded.iter().find(|e| e.path == path)
+                })
         };
 
         let mut problems = vec![];
         for (name, interface) in interfaces {
-            let path = Path::of(&["components", "interfaces", name]);
+            let path = component_path("interfaces", name);
 
             // A member that an `$includes` patch changes must not be excluded
             // from the base.
             if let (Some(base), Some(Value::Object(members))) =
-                (base_of(name), interface.get("members"))
+                (base_of(interfaces, name), interface.get("members"))
             {
                 for (member, patch) in members {
                     if patch.is_null() {
                         continue;
                     }
-                    if let Some(index) = excluded_in_chain(base, member) {
-                        let excluded = &self.excluded[index];
+                    if let Some(excluded) = excluded_in_chain(base, member) {
                         problems.push(format!(
                             "`{}` changes member `{}` of `{}`, which `{}` excludes at `{}`. Exclude it here too, or remove the marker.",
                             path.key("members").key(member), member, base, excluded.marker, excluded.path
@@ -788,26 +729,12 @@ impl Walk<'_> {
             }
 
             // The discriminator member must not be excluded.
-            let mut current = Some(name.as_str());
-            let mut seen = BTreeSet::new();
-            let discriminator = loop {
-                match current {
-                    Some(n) if seen.insert(n) => {
-                        if let Some(d) = interfaces
-                            .get(n)
-                            .and_then(|i| i.get("discriminatorMemberName"))
-                            .and_then(Value::as_str)
-                        {
-                            break Some(d);
-                        }
-                        current = base_of(n);
-                    }
-                    _ => break None,
-                }
-            };
+            let discriminator =
+                include_chain(interfaces, name).into_iter().find_map(|n| {
+                    interfaces.get(n)?.get("discriminatorMemberName")?.as_str()
+                });
             if let Some(discriminator) = discriminator {
-                if let Some(index) = excluded_in_chain(name, discriminator) {
-                    let excluded = &self.excluded[index];
+                if let Some(excluded) = excluded_in_chain(name, discriminator) {
                     problems.push(format!(
                         "`{}` is `{}`, which `{}` excludes at `{}`. Exclude the interface too, or remove the marker.",
                         path.key("discriminatorMemberName"), discriminator, excluded.marker, excluded.path
@@ -817,6 +744,33 @@ impl Walk<'_> {
         }
         self.problems.extend(problems);
     }
+}
+
+/// The keys of `node`, if it is a mapping. Copied, so that the caller can change
+/// `node` while visiting them.
+fn keys_of(node: &Value) -> Vec<String> {
+    node.as_object()
+        .map(|map| map.keys().cloned().collect())
+        .unwrap_or_default()
+}
+
+/// The interface that `name` names in `$includes`, if any.
+fn base_of<'a>(interfaces: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
+    interfaces.get(name)?.get("$includes")?.as_str()
+}
+
+/// `name` and every interface it includes, nearest first. Stops at a cycle.
+fn include_chain<'a>(
+    interfaces: &'a Map<String, Value>,
+    name: &'a str,
+) -> Vec<&'a str> {
+    let mut chain = vec![];
+    let mut current = Some(name);
+    while let Some(name) = current.filter(|name| !chain.contains(name)) {
+        chain.push(name);
+        current = base_of(interfaces, name);
+    }
+    chain
 }
 
 /// Remove `names` from the `required` list of `schema`, and drop the list if
@@ -861,8 +815,8 @@ fn resolve_interface_schema(original: &Value, target: Path) -> Path {
     if let [Segment::Key(c), Segment::Key(s), Segment::Key(name)] = target.0.as_slice()
     {
         if c == "components" && s == "schemas" {
-            for suffix in INTERFACE_SCHEMA_SUFFIXES {
-                if let Some(base) = name.strip_suffix(suffix) {
+            for variant in INTERFACE_VARIANTS {
+                if let Some(base) = name.strip_suffix(variant.to_schema_suffix_str()) {
                     let interface = component_path("interfaces", base);
                     if interface.lookup(original).is_some() {
                         return interface;
@@ -904,7 +858,7 @@ fn collect_references(node: &Value, path: &Path, out: &mut Vec<(Path, Path)>) {
                         }
                     }
                     ("$interface" | "$includes", Value::String(target)) => {
-                        let base = target.split('#').next().unwrap_or_default();
+                        let (base, _) = split_interface_ref(target);
                         out.push((path.clone(), component_path("interfaces", base)));
                     }
                     ("discriminator", Value::Object(discriminator)) => {
@@ -946,67 +900,62 @@ fn collect_references(node: &Value, path: &Path, out: &mut Vec<(Path, Path)>) {
     }
 }
 
-/// The components that each part of `doc` refers to, directly.
-struct Uses {
-    /// Components used by each operation, and by the root `security`.
-    roots: BTreeMap<Path, BTreeSet<Path>>,
-    /// Components used by each component.
-    components: BTreeMap<Path, BTreeSet<Path>>,
-}
+/// The components that each part of a document refers to, directly.
+///
+/// A part is a component, or a root: an operation or the top-level `security`.
+struct Uses(BTreeMap<Path, BTreeSet<Path>>);
 
 impl Uses {
     /// Find what every operation and component in `doc` uses.
     fn of(doc: &Value) -> Uses {
-        let mut roots = BTreeMap::new();
-        let mut components = BTreeMap::<Path, BTreeSet<Path>>::new();
+        let mut uses = BTreeMap::<Path, BTreeSet<Path>>::new();
         let mut references = vec![];
         collect_references(doc, &Path::default(), &mut references);
         for (from, target) in references {
-            let target = match resolve_interface_schema(doc, target).component() {
-                Some(target) => target,
-                None => continue,
-            };
             let user = match from.0.as_slice() {
                 [Segment::Key(p), item, method, ..] if p == "paths" => {
-                    Path(vec![Segment::Key(p.clone()), item.clone(), method.clone()])
+                    Some(Path(vec![
+                        Segment::Key(p.clone()),
+                        item.clone(),
+                        method.clone(),
+                    ]))
                 }
-                [Segment::Key(s), ..] if s == "security" => Path::of(&["security"]),
-                _ => match from.component() {
-                    Some(component) => {
-                        components.entry(component).or_default().insert(target);
-                        continue;
-                    }
-                    None => continue,
-                },
+                [Segment::Key(s), ..] if s == "security" => {
+                    Some(Path::of(&["security"]))
+                }
+                _ => from.component(),
             };
-            roots
-                .entry(user)
-                .or_insert_with(BTreeSet::new)
-                .insert(target);
+            let target = resolve_interface_schema(doc, target).component();
+            if let (Some(user), Some(target)) = (user, target) {
+                uses.entry(user).or_default().insert(target);
+            }
         }
-        Uses { roots, components }
+        Uses(uses)
+    }
+
+    /// Each root, and the components it uses directly.
+    fn roots(&self) -> impl Iterator<Item = (&Path, &BTreeSet<Path>)> {
+        self.0.iter().filter(|(user, _)| user.component().is_none())
     }
 
     /// Every component reachable from `start`.
     fn reachable<'a>(
-        &self,
+        &'a self,
         start: impl IntoIterator<Item = &'a Path>,
-    ) -> BTreeSet<Path> {
+    ) -> BTreeSet<&'a Path> {
         let mut seen = BTreeSet::new();
-        let mut pending = start.into_iter().cloned().collect::<Vec<_>>();
+        let mut pending = start.into_iter().collect::<Vec<_>>();
         while let Some(component) = pending.pop() {
-            if seen.insert(component.clone()) {
-                if let Some(next) = self.components.get(&component) {
-                    pending.extend(next.iter().cloned());
-                }
+            if seen.insert(component) {
+                pending.extend(self.0.get(component).into_iter().flatten());
             }
         }
         seen
     }
 
     /// Every component reachable from any root.
-    fn used(&self) -> BTreeSet<Path> {
-        self.reachable(self.roots.values().flatten())
+    fn used(&self) -> BTreeSet<&Path> {
+        self.reachable(self.roots().flat_map(|(_, uses)| uses))
     }
 }
 
@@ -1021,14 +970,21 @@ fn unused_components(original: &Value, filtered: &Value) -> Vec<String> {
         .into_iter()
         .filter(|c| c.lookup(filtered).is_some() && !used_after.contains(c))
         .collect::<Vec<_>>();
+    if unused.is_empty() {
+        return vec![];
+    }
+
+    let excluded_roots = before
+        .roots()
+        .filter(|(root, _)| root.lookup(filtered).is_none())
+        .map(|(root, uses)| (root, before.reachable(uses)))
+        .collect::<Vec<_>>();
     unused
-        .iter()
+        .into_iter()
         .map(|component| {
-            let users = before
-                .roots
+            let users = excluded_roots
                 .iter()
-                .filter(|(root, _)| root.lookup(filtered).is_none())
-                .filter(|(_, uses)| before.reachable(uses.iter()).contains(component))
+                .filter(|(_, reachable)| reachable.contains(component))
                 .map(|(root, _)| format!("`{}`", root))
                 .collect::<Vec<_>>();
             let by = if users.is_empty() {
@@ -1042,23 +998,4 @@ fn unused_components(original: &Value, filtered: &Value) -> Vec<String> {
             )
         })
         .collect()
-}
-
-/// `Map::retain` is not in our version of `serde_json`.
-trait RetainKeys {
-    /// Keep only the entries whose key passes `keep`.
-    fn retain_keys(&mut self, keep: impl FnMut(&str) -> bool);
-}
-
-impl RetainKeys for Map<String, Value> {
-    fn retain_keys(&mut self, mut keep: impl FnMut(&str) -> bool) {
-        let removed = self
-            .keys()
-            .filter(|k| !keep(k))
-            .cloned()
-            .collect::<Vec<_>>();
-        for key in removed {
-            self.remove(&key);
-        }
-    }
 }

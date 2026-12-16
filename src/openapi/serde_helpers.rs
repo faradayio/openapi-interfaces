@@ -1,9 +1,9 @@
 //! Tools to help make `serde` and `serde_yaml` a bit better suited for our
 //! purposes.
 
-use std::{collections::BTreeMap, fmt, marker::PhantomData, ops::Deref};
+use std::{collections::BTreeMap, marker::PhantomData, ops::Deref};
 
-use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize, Serializer};
+use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize};
 use serde_json::Value;
 
 /// Helper function for `serde` defaults. Always returns `true`.
@@ -83,6 +83,8 @@ pub trait KnownFields {
 /// Deserializing fails on any other key, with the same message as
 /// `#[serde(deny_unknown_fields)]`, so typos are still caught. `T` supplies the
 /// list of known fields for that message.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(transparent)]
 pub struct Extensions<T>(BTreeMap<String, Value>, PhantomData<fn() -> T>);
 
 impl<T> Deref for Extensions<T> {
@@ -90,38 +92,6 @@ impl<T> Deref for Extensions<T> {
 
     fn deref(&self) -> &Self::Target {
         &self.0
-    }
-}
-
-impl<T> Default for Extensions<T> {
-    fn default() -> Self {
-        Extensions(BTreeMap::new(), PhantomData)
-    }
-}
-
-impl<T> Clone for Extensions<T> {
-    fn clone(&self) -> Self {
-        Extensions(self.0.clone(), PhantomData)
-    }
-}
-
-impl<T> fmt::Debug for Extensions<T> {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        self.0.fmt(f)
-    }
-}
-
-impl<T> PartialEq for Extensions<T> {
-    fn eq(&self, other: &Self) -> bool {
-        self.0 == other.0
-    }
-}
-
-impl<T> Eq for Extensions<T> {}
-
-impl<T> Serialize for Extensions<T> {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.0.serialize(serializer)
     }
 }
 

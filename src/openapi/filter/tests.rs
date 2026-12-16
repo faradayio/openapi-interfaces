@@ -71,12 +71,14 @@ fn assert_compiles_like(path: &str, filter: &Filter, expected: &str) {
     assert_eq!(warnings, Vec::<String>::new());
 }
 
+/// The error message from `result`, which must have failed.
+fn error_message(result: Result<(OpenApi, Vec<String>)>) -> String {
+    format!("{:#}", result.expect_err("should not compile"))
+}
+
 /// The error message from compiling `path` with `filter`.
 fn error_from(path: &str, filter: &Filter) -> String {
-    match compile(path, filter) {
-        Ok(_) => panic!("{} should not compile", path),
-        Err(err) => format!("{:#}", err),
-    }
+    error_message(compile(path, filter))
 }
 
 /// The YAML text of `api`.
@@ -284,15 +286,12 @@ fn an_x_key_on_a_member_that_no_flag_names_is_an_error() {
 
 #[test]
 fn an_unknown_key_on_a_member_is_still_an_error_when_filtering() {
-    let error = compile_edited(
+    let error = error_message(compile_edited(
         "examples/filter/split_spec.yml",
         "        email:\n          required: true",
         "        email:\n          requird: true",
         &excluding(&["x-internal"]),
-    )
-    .err()
-    .map(|e| format!("{:#}", e))
-    .unwrap();
+    ));
     assert!(error.contains("unknown field `requird`, expected one of `required`, `mutable`, `initializable`, `schema`"), "{}", error);
 }
 
@@ -422,15 +421,12 @@ fn a_correctly_marked_spec_has_no_problems() {
 
 #[test]
 fn forgetting_to_mark_an_operation_that_uses_an_internal_schema_is_an_error() {
-    let error = compile_edited(
+    let error = error_message(compile_edited(
         "examples/filter/split_spec.yml",
         "    get:\n      x-internal: true\n",
         "    get:\n",
         &excluding(&["x-internal"]),
-    )
-    .err()
-    .map(|e| format!("{:#}", e))
-    .unwrap();
+    ));
     assert!(
         error.contains(
             "refers to `components.schemas.Member`, which `x-internal: true` excludes"
@@ -459,15 +455,12 @@ fn forgetting_to_mark_a_schema_that_only_internal_operations_use_gets_a_warning(
 
 #[test]
 fn a_public_operation_that_uses_an_internal_schema_is_an_error() {
-    let error = compile_edited(
+    let error = error_message(compile_edited(
         "examples/filter/split_spec.yml",
         "$interface: Person",
         "$ref: \"#/components/schemas/Member\"",
         &excluding(&["x-internal"]),
-    )
-    .err()
-    .map(|e| format!("{:#}", e))
-    .unwrap();
+    ));
     assert!(
         error.contains(r#"`paths["/user"].get.responses.200.content["application/json"].schema` refers to `components.schemas.Member`, which `x-internal: true` excludes."#),
         "{}",
