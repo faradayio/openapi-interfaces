@@ -12,8 +12,7 @@ use super::{
 use crate::openapi::OpenApi;
 
 /// Keep only the endpoints that `flags` choose, and remove the markers that
-/// `flags` name. Returns a warning for each endpoint that we left out because it
-/// has no marker.
+/// `flags` name. Returns a warning for each webhook `$ref` that we removed.
 pub(super) fn select_endpoints(
     api: &mut OpenApi,
     flags: &MarkerFlags,
@@ -26,7 +25,8 @@ pub(super) fn select_endpoints(
 
     let mut warnings = vec![];
     if let Some(marker) = &flags.only_marked {
-        warnings = unmarked_warnings(&source, marker);
+        check_every_endpoint_is_marked(&source, marker)?;
+        warnings = ref_warnings(&source);
         keep_only_marked(api, marker);
         remove_marker(api, marker);
     }
@@ -123,29 +123,53 @@ fn describe(value: &Value) -> String {
     }
 }
 
-/// Describe each endpoint that has no `marker`, and each webhook with a `$ref`,
-/// which cannot have one.
-fn unmarked_warnings(source: &Value, marker: &MarkerKey) -> Vec<String> {
-    let mut warnings = vec![];
-    for section in ["paths", "webhooks"] {
-        for (name, item) in source[section].as_object().into_iter().flatten() {
+/// The path of each endpoint in `paths` and `webhooks`, and the endpoint.
+fn endpoints(source: &Value) -> impl Iterator<Item = (Path, &Value)> {
+    ["paths", "webhooks"].iter().flat_map(move |&section| {
+        let items = source[section].as_object().into_iter().flatten();
+        items.flat_map(move |(name, item)| {
             let path = Path::of(&[section, name]);
-            if item.get("$ref").is_some() {
-                warnings.push(format!(
-                    "`{path}` has a `$ref`, which cannot have a marker, so what it refers to is not in the output. To keep it, write its methods here."
-                ));
-            }
-            for (method, operation) in item.as_object().into_iter().flatten() {
-                if is_method(method) && operation.get(&marker.0).is_none() {
-                    warnings.push(format!(
-                        "`{}` has no `{marker}` marker, so it is not in the output. Add `{marker}: true` to keep it, or `{marker}: false` to leave it out without this warning.",
-                        path.key(method)
-                    ));
-                }
-            }
-        }
-    }
-    warnings
+            let methods = item.as_object().into_iter().flatten();
+            methods
+                .filter(|(method, _)| is_method(method))
+                .map(move |(method, operation)| (path.key(method), operation))
+        })
+    })
+}
+
+/// Fail if an endpoint has no `marker`, so that every endpoint says whether it is
+/// published.
+fn check_every_endpoint_is_marked(source: &Value, marker: &MarkerKey) -> Result<()> {
+    let problems = endpoints(source)
+        .filter(|(_, operation)| operation.get(&marker.0).is_none())
+        .map(|(path, _)| {
+            format!(
+                "`{path}` has no `{marker}`. Add `{marker}: true` to publish it, or `{marker}: false` to keep it private."
+            )
+        })
+        .collect::<Vec<_>>();
+    fail_if_any(
+        &format!(
+            "found {} endpoint(s) with no `{}` marker",
+            problems.len(),
+            marker
+        ),
+        &problems,
+    )
+}
+
+/// Describe each webhook with a `$ref`, which cannot have a marker.
+fn ref_warnings(source: &Value) -> Vec<String> {
+    let webhooks = source["webhooks"].as_object().into_iter().flatten();
+    webhooks
+        .filter(|(_, item)| item.get("$ref").is_some())
+        .map(|(name, _)| {
+            format!(
+                "`{}` has a `$ref`, which cannot have a marker, so what it refers to is not in the output. To keep it, write its methods here.",
+                Path::of(&["webhooks", name])
+            )
+        })
+        .collect()
 }
 
 /// Remove every endpoint that does not have `marker: true`, and each path and

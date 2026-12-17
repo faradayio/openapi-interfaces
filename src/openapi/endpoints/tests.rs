@@ -125,7 +125,7 @@ fn markers_in_included_files_work_the_same_way() {
 }
 
 #[test]
-fn an_endpoint_with_no_marker_is_left_out_with_a_warning() {
+fn only_marked_fails_on_every_endpoint_with_no_marker() {
     let yaml = "
 paths:
   /marked:
@@ -134,15 +134,33 @@ paths:
     get: { x-published: false, responses: {} }
   /forgotten:
     get: { responses: {} }
+    post: { responses: {} }
+webhooks:
+  lost: { post: {} }
 ";
-    let (output, warnings) = output_and_warnings(yaml, &only_marked("x-published"));
-    assert!(output.contains("/marked"));
-    assert!(!output.contains("/hidden"));
-    assert!(!output.contains("/forgotten"));
     assert_eq!(
-        warnings,
-        ["`paths[\"/forgotten\"].get` has no `x-published` marker, so it is not in the output. Add `x-published: true` to keep it, or `x-published: false` to leave it out without this warning."]
+        error(yaml, &only_marked("x-published")),
+        "found 3 endpoint(s) with no `x-published` marker:
+  - `paths[\"/forgotten\"].get` has no `x-published`. Add `x-published: true` to publish it, or `x-published: false` to keep it private.
+  - `paths[\"/forgotten\"].post` has no `x-published`. Add `x-published: true` to publish it, or `x-published: false` to keep it private.
+  - `webhooks.lost.post` has no `x-published`. Add `x-published: true` to publish it, or `x-published: false` to keep it private."
     );
+}
+
+#[test]
+fn an_endpoint_with_no_marker_is_fine_without_only_marked() {
+    let yaml = "
+paths:
+  /marked:
+    get: { x-published: true, responses: {} }
+  /forgotten:
+    get: { responses: {} }
+";
+    for flags in [MarkerFlags::default(), remove_markers(&["x-published"])] {
+        let (output, warnings) = output_and_warnings(yaml, &flags);
+        assert!(output.contains("/forgotten"), "{}", output);
+        assert_eq!(warnings, Vec::<String>::new());
+    }
 }
 
 #[test]
@@ -377,9 +395,6 @@ webhooks:
     put: { x-published: false }
   hidden:
     post: { x-published: false }
-  forgotten:
-    summary: Left out.
-    query: {}
   elsewhere:
     $ref: '#/components/pathItems/Elsewhere'
 components:
@@ -397,8 +412,7 @@ components:
         output["components"],
         serde_json::json!({ "schemas": { "Made": { "type": "string" } } })
     );
-    assert_eq!(warnings.len(), 2, "{:?}", warnings);
-    assert!(warnings[1].contains("`webhooks.forgotten.query` has no `x-published`"));
+    assert_eq!(warnings.len(), 1, "{:?}", warnings);
     assert!(warnings[0].contains("`webhooks.elsewhere` has a `$ref`"));
 }
 

@@ -151,7 +151,7 @@ openapi-interfaces api.interfaces.yml --remove-marker x-published -o api.interna
 |---|---|
 | `KEY: true` | In the output. |
 | `KEY: false` | Not in the output. |
-| No `KEY` | Not in the output. A warning names the endpoint. |
+| No `KEY` | Error. The error names each endpoint with no `KEY`, so every endpoint says whether it is published. |
 
 Components and tags have no markers. `--only-marked` keeps a component if an endpoint in the output uses it, directly or through another component. It keeps a tag if an endpoint in the output has it. This includes the schemas that come from interfaces: if no endpoint in the output uses `WidgetPut`, `WidgetPut` is not in the output.
 
