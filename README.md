@@ -121,3 +121,53 @@ Possible options are:
 - `Widget#Put`: The type passed to a `PUT` request. May also be used as the base type for applying `#MergePatch` values.
 - `Widget#MergePatch`: A [JSON Merge Patch](https://datatracker.ietf.org/doc/html/rfc7396) schema that can be passed to `PATCH`.
 - `Widget#SameAsInterface`: **May only be used inside `components.interfaces`.** This is a shortcut value that says "When generating a `#Get` interface, include `$ref: "components.schemas.Widget`. When generating a `#Post` interface, include `$ref: "components.schemas.WidgetPost`." In other words, use the same variant selector as the containing interface. Useful for when compound types are sent over the wire.
+
+## Compiling one source into several specs
+
+You can compile one source into a public spec and an internal spec. Add a [specification extension](https://spec.openapis.org/oas/v3.1.0#specification-extensions) to each endpoint. An extension is a key that starts with `x-`. You choose its name.
+
+```yaml
+paths:
+  /widgets:
+    get:
+      x-published: true # In the public spec.
+      # ...
+  /staff:
+    get:
+      x-published: false # Only in the internal spec.
+      # ...
+```
+
+```sh
+# Public: only the endpoints that have `x-published: true`, and what they use.
+openapi-interfaces api.interfaces.yml --filter-by-extension x-published -o api.yml
+# Internal: every endpoint, without the extension.
+openapi-interfaces api.interfaces.yml --remove-extension x-published -o api.internal.yml
+```
+
+`--filter-by-extension KEY` keeps an endpoint only if it has `KEY: true`, so a new endpoint is not public by accident:
+
+| Endpoint | Result |
+|---|---|
+| `KEY: true` | In the output. |
+| `KEY: false` | Not in the output. |
+| No `KEY` | Error. The error names each endpoint with no `KEY`, so every endpoint says whether it is published. |
+
+Do not add `KEY` to components and tags. `--filter-by-extension` keeps a component if an endpoint in the output uses it, directly or through another component. It keeps a tag if an endpoint in the output has it, and keeps the parents of that tag. This includes the schemas that come from interfaces: if no endpoint in the output uses `WidgetPut`, `WidgetPut` is not in the output.
+
+`--remove-extension KEY` keeps every endpoint and every component, and removes only `KEY`. You can repeat it. You can also use both flags, for example `--filter-by-extension x-partner --remove-extension x-published`. With neither flag, `KEY` stays in the output.
+
+These are errors, for the `KEY` of both flags:
+
+- `KEY` with a value that is not `true` or `false`, such as `"true"`, `yes` or `1`.
+- `KEY` in a place that is not an endpoint. **`KEY` cannot hide a field.** Every field of a schema that a public endpoint uses is public.
+- `KEY` on no endpoint, which is usually a spelling error. For `--filter-by-extension`, at least one endpoint must have `KEY: true`.
+
+It is also an error if an endpoint in the output has a link to an endpoint that is not in the output.
+
+More details:
+
+- A webhook follows the same rules as an endpoint in `paths`. Each operation in the `additionalOperations` of a webhook is an endpoint, and needs its own `KEY`. A `$ref` in a webhook cannot have `KEY`, so `--filter-by-extension` removes it with a warning.
+- `--filter-by-extension` does not change the other top-level parts of the spec, such as `info` and `servers`. It also does not change `x-` keys, or look for references inside them.
+- `--filter-by-extension` follows references such as `#/components/schemas/Widget`. A reference to an anchor, such as `#widget`, is an error. If a reference starts with a file name or a URL, `--filter-by-extension` ignores it, even if it names the same file.
+- If a schema has a `discriminator`, list its subtypes in `oneOf` or `mapping`. `--filter-by-extension` does not find a subtype that only refers to its parent with `allOf`.

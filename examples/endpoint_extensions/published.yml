@@ -1,0 +1,63 @@
+# `source.yml` compiled with `--filter-by-extension x-published`.
+openapi: "3.1.0"
+info:
+  title: Widgets
+  version: "1.0"
+tags:
+  - name: widgets
+    description: Make and find widgets.
+security:
+  - apiKey: []
+paths:
+  /widgets:
+    get:
+      tags: [widgets]
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        200:
+          description: The widgets.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Widget"
+        404:
+          $ref: "#/components/responses/NotFound"
+components:
+  parameters:
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+  responses:
+    NotFound:
+      description: Not found.
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+  securitySchemes:
+    apiKey:
+      type: http
+      scheme: bearer
+  schemas:
+    Color:
+      type: string
+      enum: [red, blue]
+    Problem:
+      type: object
+      properties:
+        message:
+          type: string
+    Widget:
+      type: object
+      required: [color, id]
+      properties:
+        id:
+          type: string
+        color:
+          $ref: "#/components/schemas/Color"
+      additionalProperties: false

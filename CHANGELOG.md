@@ -4,11 +4,21 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.5.0-rc.1 - 2026-12-18
+
+### Added
+
+- `--filter-by-extension KEY` keeps only the endpoints that have a specification extension you name with the value `true`, such as `x-published: true`, and the components and tags that they use. An endpoint without the extension is an error. See "Compiling one source into several specs" in the README.
+- `--remove-extension KEY` keeps every endpoint and removes only the extension.
 
 ### Changed
 
+- Output is written with `serde_yaml` 0.9 instead of 0.8. YAML 1.2 parsers read the same data, but the text is formatted differently: single quotes instead of double quotes, block scalars for multi-line strings, and list items indented to their key. Strings such as `yes`, `no`, `12:30` and `2021-10-05T14:48:00.000Z` are no longer quoted, so YAML 1.1 parsers such as PyYAML read them as other types.
 - A command-line usage error, such as an unknown flag, now exits with 2 instead of 1. An error in the input file still exits with 1. The text of `--help` and of usage errors is also different, because the command line now uses `clap` 4 instead of `structopt`.
+
+### Fixed
+
+- Strings that look like numbers with leading zeros, such as `"00001"`, are quoted in the output, so YAML 1.2 parsers read them as strings. This requires `serde_yaml` 0.9.25 or later.
 
 ## 0.4.0 - 2022-06-13
 
