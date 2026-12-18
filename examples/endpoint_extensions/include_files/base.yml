@@ -1,0 +1,7 @@
+# Extensions in an included file work the same way. Compiling this file with
+# `--filter-by-extension x-published` gives the `/open` endpoint and the `Open` schema.
+openapi: "3.1.0"
+info:
+  title: Included extensions
+$includeFiles:
+  - included.yml

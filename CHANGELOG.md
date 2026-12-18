@@ -8,8 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Added
 
-- `--only-marked KEY` keeps only the endpoints that have a marker you name, such as `x-published: true`, and the components and tags that they use. An endpoint with no marker is an error. See "Compiling one source into several specs" in the README.
-- `--remove-marker KEY` keeps every endpoint and removes only the marker.
+- `--filter-by-extension KEY` keeps only the endpoints that have a specification extension you name with the value `true`, such as `x-published: true`, and the components and tags that they use. An endpoint without the extension is an error. See "Compiling one source into several specs" in the README.
+- `--remove-extension KEY` keeps every endpoint and removes only the extension.
 
 ### Changed
 

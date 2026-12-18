@@ -1,35 +1,35 @@
-//! Tests for `--only-marked` and `--remove-marker`.
+//! Tests for `--filter-by-extension` and `--remove-extension`.
 
 use std::path::Path;
 
 use anyhow::Result;
 use pretty_assertions::assert_eq;
 
-use super::{Compiled, MarkerFlags};
+use super::{Compiled, ExtensionFlags};
 use crate::openapi::{
     included_files::resolve_included_files, OpenApi, Scope, Transpile,
 };
 
-const SOURCE: &str = "examples/endpoint_markers/source.yml";
+const SOURCE: &str = "examples/endpoint_extensions/source.yml";
 
-/// The flag `--only-marked key`.
-fn only_marked(key: &str) -> MarkerFlags {
-    MarkerFlags {
-        only_marked: Some(key.parse().unwrap()),
-        ..MarkerFlags::default()
+/// The flag `--filter-by-extension key`.
+fn filter_by_extension(key: &str) -> ExtensionFlags {
+    ExtensionFlags {
+        filter_by_extension: Some(key.parse().unwrap()),
+        ..ExtensionFlags::default()
     }
 }
 
-/// The flags `--remove-marker key`, for each key.
-fn remove_markers(keys: &[&str]) -> MarkerFlags {
-    MarkerFlags {
-        remove_markers: keys.iter().map(|key| key.parse().unwrap()).collect(),
-        ..MarkerFlags::default()
+/// The flags `--remove-extension key`, for each key.
+fn remove_extensions(keys: &[&str]) -> ExtensionFlags {
+    ExtensionFlags {
+        remove_extensions: keys.iter().map(|key| key.parse().unwrap()).collect(),
+        ..ExtensionFlags::default()
     }
 }
 
 /// Compile the file at `path`.
-fn compile_file(path: &str, flags: &MarkerFlags) -> Result<Compiled> {
+fn compile_file(path: &str, flags: &ExtensionFlags) -> Result<Compiled> {
     let path = Path::new(path);
     let mut api = OpenApi::from_path(path)?;
     resolve_included_files(&mut api, path)?;
@@ -37,20 +37,20 @@ fn compile_file(path: &str, flags: &MarkerFlags) -> Result<Compiled> {
 }
 
 /// Compile the spec in `yaml`, which omits the `openapi` version.
-fn compile(yaml: &str, flags: &MarkerFlags) -> Result<Compiled> {
+fn compile(yaml: &str, flags: &ExtensionFlags) -> Result<Compiled> {
     let yaml = format!("openapi: \"3.1.0\"\n{}", yaml);
     serde_yaml::from_str::<OpenApi>(&yaml)?
         .transpile_endpoints(flags, &Scope::default())
 }
 
 /// The text of the output, and the warnings, of `yaml`.
-fn output_and_warnings(yaml: &str, flags: &MarkerFlags) -> (String, Vec<String>) {
+fn output_and_warnings(yaml: &str, flags: &ExtensionFlags) -> (String, Vec<String>) {
     let Compiled { api, warnings } = compile(yaml, flags).unwrap();
     (serde_yaml::to_string(&api).unwrap(), warnings)
 }
 
 /// The error from compiling `yaml`, which must fail.
-fn error(yaml: &str, flags: &MarkerFlags) -> String {
+fn error(yaml: &str, flags: &ExtensionFlags) -> String {
     match compile(yaml, flags) {
         Ok(Compiled { api, .. }) => panic!(
             "should not compile:\n{}",
@@ -70,27 +70,27 @@ paths:
 ";
 
 #[test]
-fn only_marked_keeps_marked_endpoints_and_what_they_use() {
+fn filter_by_extension_keeps_published_endpoints_and_what_they_use() {
     let Compiled { api, warnings } =
-        compile_file(SOURCE, &only_marked("x-published")).unwrap();
+        compile_file(SOURCE, &filter_by_extension("x-published")).unwrap();
     let expected =
-        OpenApi::from_path(Path::new("examples/endpoint_markers/published.yml"))
+        OpenApi::from_path(Path::new("examples/endpoint_extensions/published.yml"))
             .unwrap();
     assert_eq!(api, expected);
     assert_eq!(warnings, Vec::<String>::new());
 }
 
 #[test]
-fn remove_marker_keeps_every_endpoint_and_changes_nothing_else() {
+fn remove_extension_keeps_every_endpoint_and_changes_nothing_else() {
     let Compiled { api, warnings } =
-        compile_file(SOURCE, &remove_markers(&["x-published"])).unwrap();
+        compile_file(SOURCE, &remove_extensions(&["x-published"])).unwrap();
     let source = std::fs::read_to_string(SOURCE).unwrap();
-    let without_markers = source
+    let without_extensions = source
         .lines()
         .filter(|line| !line.trim_start().starts_with("x-published:"))
         .map(|line| format!("{}\n", line))
         .collect::<String>();
-    let expected = serde_yaml::from_str::<OpenApi>(&without_markers)
+    let expected = serde_yaml::from_str::<OpenApi>(&without_extensions)
         .unwrap()
         .transpile(&Scope::default())
         .unwrap();
@@ -99,9 +99,9 @@ fn remove_marker_keeps_every_endpoint_and_changes_nothing_else() {
 }
 
 #[test]
-fn with_no_flags_markers_and_unused_components_stay_in_the_output() {
+fn with_no_flags_extensions_and_unused_components_stay_in_the_output() {
     let Compiled { api, warnings } =
-        compile_file(SOURCE, &MarkerFlags::default()).unwrap();
+        compile_file(SOURCE, &ExtensionFlags::default()).unwrap();
     let expected = OpenApi::from_path(Path::new(SOURCE))
         .unwrap()
         .transpile(&Scope::default())
@@ -114,10 +114,10 @@ fn with_no_flags_markers_and_unused_components_stay_in_the_output() {
 }
 
 #[test]
-fn markers_in_included_files_work_the_same_way() {
+fn extensions_in_included_files_work_the_same_way() {
     let Compiled { api, .. } = compile_file(
-        "examples/endpoint_markers/include_files/base.yml",
-        &only_marked("x-published"),
+        "examples/endpoint_extensions/include_files/base.yml",
+        &filter_by_extension("x-published"),
     )
     .unwrap();
     assert_eq!(api.paths.keys().collect::<Vec<_>>(), ["/open"]);
@@ -125,10 +125,10 @@ fn markers_in_included_files_work_the_same_way() {
 }
 
 #[test]
-fn only_marked_fails_on_every_endpoint_with_no_marker() {
+fn filter_by_extension_fails_on_every_endpoint_with_no_extension() {
     let yaml = "
 paths:
-  /marked:
+  /shown:
     get: { x-published: true, responses: {} }
   /hidden:
     get: { x-published: false, responses: {} }
@@ -139,8 +139,8 @@ webhooks:
   lost: { post: {} }
 ";
     assert_eq!(
-        error(yaml, &only_marked("x-published")),
-        "found 3 problem(s) with markers:
+        error(yaml, &filter_by_extension("x-published")),
+        "found 3 problem(s) with extensions:
   - `paths[\"/forgotten\"].get` has no `x-published`. Add `x-published: true` to publish it, or `x-published: false` to keep it private.
   - `paths[\"/forgotten\"].post` has no `x-published`. Add `x-published: true` to publish it, or `x-published: false` to keep it private.
   - `webhooks.lost.post` has no `x-published`. Add `x-published: true` to publish it, or `x-published: false` to keep it private."
@@ -148,15 +148,18 @@ webhooks:
 }
 
 #[test]
-fn an_endpoint_with_no_marker_is_fine_without_only_marked() {
+fn an_endpoint_with_no_extension_is_fine_without_filter_by_extension() {
     let yaml = "
 paths:
-  /marked:
+  /shown:
     get: { x-published: true, responses: {} }
   /forgotten:
     get: { responses: {} }
 ";
-    for flags in [MarkerFlags::default(), remove_markers(&["x-published"])] {
+    for flags in [
+        ExtensionFlags::default(),
+        remove_extensions(&["x-published"]),
+    ] {
         let (output, warnings) = output_and_warnings(yaml, &flags);
         assert!(output.contains("/forgotten"), "{}", output);
         assert_eq!(warnings, Vec::<String>::new());
@@ -164,7 +167,7 @@ paths:
 }
 
 #[test]
-fn a_marker_value_that_is_not_a_boolean_is_an_error_for_both_flags() {
+fn an_extension_value_that_is_not_a_boolean_is_an_error_for_both_flags() {
     for value in [
         "\"true\"", "yes", "1", "null", "~", "\"\"", "[true]", "{a: 1}",
     ] {
@@ -172,7 +175,10 @@ fn a_marker_value_that_is_not_a_boolean_is_an_error_for_both_flags() {
             "{}  /bad:\n    get:\n      x-published: {}\n      responses: {{}}\n",
             PUBLISHED, value
         );
-        for flags in [only_marked("x-published"), remove_markers(&["x-published"])] {
+        for flags in [
+            filter_by_extension("x-published"),
+            remove_extensions(&["x-published"]),
+        ] {
             let error = error(&yaml, &flags);
             assert!(
                 error.contains("`paths[\"/bad\"].get` sets `x-published` to")
@@ -186,7 +192,7 @@ fn a_marker_value_that_is_not_a_boolean_is_an_error_for_both_flags() {
 }
 
 #[test]
-fn a_marker_that_is_not_on_an_endpoint_is_an_error_for_both_flags() {
+fn an_extension_that_is_not_on_an_endpoint_is_an_error_for_both_flags() {
     let cases = [
         ("the document", "x-published: true\n", "The top level of the spec"),
         (
@@ -262,7 +268,10 @@ fn a_marker_that_is_not_on_an_endpoint_is_an_error_for_both_flags() {
     ];
     for (name, part, location) in cases {
         let yaml = format!("{}{}", PUBLISHED, part);
-        for flags in [only_marked("x-published"), remove_markers(&["x-published"])] {
+        for flags in [
+            filter_by_extension("x-published"),
+            remove_extensions(&["x-published"]),
+        ] {
             let error = error(&yaml, &flags);
             assert!(
                 error.contains(&format!("{} has `x-published`", location))
@@ -276,7 +285,7 @@ fn a_marker_that_is_not_on_an_endpoint_is_an_error_for_both_flags() {
 }
 
 #[test]
-fn a_marker_on_an_interface_or_a_member_is_an_error() {
+fn an_extension_on_an_interface_or_a_member_is_an_error() {
     for interface in [
         "{ x-published: true, members: {} }",
         "{ members: { a: { x-published: true, schema: { type: string } } } }",
@@ -285,7 +294,7 @@ fn a_marker_on_an_interface_or_a_member_is_an_error() {
             "{}components: {{ interfaces: {{ A: {} }} }}\n",
             PUBLISHED, interface
         );
-        let error = error(&yaml, &only_marked("x-published"));
+        let error = error(&yaml, &filter_by_extension("x-published"));
         assert!(error.contains("unknown field `x-published`"), "{}", error);
     }
 }
@@ -300,7 +309,7 @@ paths:
     post: { x-published: yes, responses: {} }
     put: { responses: {} }
 ";
-    let error = error(yaml, &only_marked("x-published"));
+    let error = error(yaml, &filter_by_extension("x-published"));
     for problem in [
         "`paths[\"/a\"].get` sets",
         "`paths[\"/a\"].post` sets",
@@ -312,7 +321,7 @@ paths:
 }
 
 #[test]
-fn marker_text_in_data_and_names_is_not_a_marker() {
+fn extension_text_in_data_and_names_is_not_an_extension() {
     let yaml = "
 paths:
   /a:
@@ -326,27 +335,30 @@ paths:
                 type: object
                 properties:
                   x-published: { type: boolean }
-                example: { x-published: not a marker }
-                default: { x-published: not a marker }
+                example: { x-published: not an extension }
+                default: { x-published: not an extension }
               examples:
-                one: { value: { x-published: not a marker } }
-      x-other: { x-published: not a marker }
+                one: { value: { x-published: not an extension } }
+      x-other: { x-published: not an extension }
 ";
-    for flags in [only_marked("x-published"), remove_markers(&["x-published"])] {
+    for flags in [
+        filter_by_extension("x-published"),
+        remove_extensions(&["x-published"]),
+    ] {
         let (output, _) = output_and_warnings(yaml, &flags);
-        assert_eq!(output.matches("x-published: not a marker").count(), 4);
+        assert_eq!(output.matches("x-published: not an extension").count(), 4);
         assert_eq!(output.matches("x-published:").count(), 5, "{}", output);
     }
 }
 
 #[test]
-fn only_marked_fails_when_it_would_keep_no_endpoint() {
+fn filter_by_extension_fails_when_it_would_keep_no_endpoint() {
     for yaml in [
         "paths: {}\n",
         "paths: { /a: { get: { responses: {} } } }\n",
         "paths: { /a: { get: { x-published: false, responses: {} } } }\n",
     ] {
-        let error = error(yaml, &only_marked("x-published"));
+        let error = error(yaml, &filter_by_extension("x-published"));
         assert!(
             error.contains("no endpoint has `x-published: true`"),
             "{}",
@@ -356,20 +368,21 @@ fn only_marked_fails_when_it_would_keep_no_endpoint() {
 }
 
 #[test]
-fn only_marked_names_unmarked_endpoints_even_if_none_is_published() {
+fn filter_by_extension_names_endpoints_without_the_extension_even_if_none_is_published(
+) {
     let yaml = "
 paths:
   /a: { get: { responses: {} } }
   /b: { get: { x-published: false, responses: {} } }
 ";
-    let error = error(yaml, &only_marked("x-published"));
+    let error = error(yaml, &filter_by_extension("x-published"));
     assert!(error.contains("no endpoint has `x-published: true`"));
     assert!(error.contains("`paths[\"/a\"].get` has no `x-published`"));
     assert!(!error.contains("/b"), "{}", error);
 }
 
 #[test]
-fn only_marked_fails_on_webhooks_that_it_cannot_read() {
+fn filter_by_extension_fails_on_webhooks_that_it_cannot_read() {
     for (webhooks, location) in [
         ("[1]", "`webhooks`"),
         ("{ made: [1] }", "`webhooks.made`"),
@@ -379,7 +392,7 @@ fn only_marked_fails_on_webhooks_that_it_cannot_read() {
         ),
     ] {
         let yaml = format!("{}webhooks: {}\n", PUBLISHED, webhooks);
-        let error = error(&yaml, &only_marked("x-published"));
+        let error = error(&yaml, &filter_by_extension("x-published"));
         assert!(
             error.contains(&format!("{} must be a mapping", location)),
             "{}",
@@ -388,7 +401,7 @@ fn only_marked_fails_on_webhooks_that_it_cannot_read() {
     }
     // An empty key has no endpoints.
     let yaml = format!("{}webhooks:\n", PUBLISHED);
-    compile(&yaml, &only_marked("x-published")).unwrap();
+    compile(&yaml, &filter_by_extension("x-published")).unwrap();
 }
 
 #[test]
@@ -405,7 +418,7 @@ webhooks:
   empty:
     additionalOperations:
 ";
-    let (output, _) = output_and_warnings(yaml, &only_marked("x-published"));
+    let (output, _) = output_and_warnings(yaml, &filter_by_extension("x-published"));
     let output = serde_yaml::from_str::<serde_json::Value>(&output).unwrap();
     assert_eq!(
         output["webhooks"],
@@ -414,27 +427,27 @@ webhooks:
         })
     );
 
-    let (output, _) = output_and_warnings(yaml, &remove_markers(&["x-published"]));
+    let (output, _) = output_and_warnings(yaml, &remove_extensions(&["x-published"]));
     assert!(output.contains("purge") && output.contains("hidden"));
     assert!(!output.contains("x-published"), "{}", output);
 
     let misplaced =
         "webhooks: { made: { additionalOperations: { x-published: true } } }";
-    let misplaced = error(misplaced, &only_marked("x-published"));
+    let misplaced = error(misplaced, &filter_by_extension("x-published"));
     assert!(misplaced.contains("found 1 problem(s)"), "{}", misplaced);
 
-    let unmarked = "webhooks: { made: { additionalOperations: { LINK: {} } } }";
-    assert!(error(unmarked, &only_marked("x-published"))
+    let without = "webhooks: { made: { additionalOperations: { LINK: {} } } }";
+    assert!(error(without, &filter_by_extension("x-published"))
         .contains("`webhooks.made.additionalOperations.LINK` has no `x-published`"));
 }
 
 #[test]
-fn a_boolean_schema_with_the_name_of_a_marker_is_not_a_marker() {
+fn a_boolean_schema_with_the_name_of_an_extension_is_not_an_extension() {
     let yaml = format!(
         "{}components: {{ parameters: {{ A: {{ schema: {{ properties: {{ x-published: true }} }} }} }} }}\n",
         PUBLISHED
     );
-    let (output, _) = output_and_warnings(&yaml, &remove_markers(&["x-published"]));
+    let (output, _) = output_and_warnings(&yaml, &remove_extensions(&["x-published"]));
     assert!(output.contains("x-published: true"), "{}", output);
 }
 
@@ -450,7 +463,7 @@ paths:
   /a:
     get: { x-published: true, tags: [used], responses: {} }
 ";
-    let (output, _) = output_and_warnings(yaml, &only_marked("x-published"));
+    let (output, _) = output_and_warnings(yaml, &filter_by_extension("x-published"));
     let output = serde_yaml::from_str::<serde_json::Value>(&output).unwrap();
     let tags = output["tags"].as_array().unwrap();
     let names = tags.iter().map(|tag| &tag["name"]).collect::<Vec<_>>();
@@ -478,20 +491,24 @@ components:
     Fox: { type: string }
     Owl: { type: string }
 ";
-    let Compiled { api, .. } = compile(yaml, &only_marked("x-published")).unwrap();
+    let Compiled { api, .. } =
+        compile(yaml, &filter_by_extension("x-published")).unwrap();
     let names = api.components.schemas.keys().collect::<Vec<_>>();
     assert_eq!(names, ["Cat", "Dog", "Fox"]);
 }
 
 #[test]
-fn remove_marker_fails_when_there_is_no_marker_to_remove() {
-    let error = error(PUBLISHED, &remove_markers(&["x-published", "x-publishd"]));
+fn remove_extension_fails_when_there_is_no_extension_to_remove() {
+    let error = error(
+        PUBLISHED,
+        &remove_extensions(&["x-published", "x-publishd"]),
+    );
     assert!(error.contains("no endpoint has `x-publishd`"), "{}", error);
     assert!(!error.contains("`x-published`"), "{}", error);
 }
 
 #[test]
-fn one_run_can_keep_by_one_marker_and_remove_others() {
+fn one_run_can_keep_by_one_extension_and_remove_others() {
     let yaml = "
 paths:
   /both:
@@ -501,10 +518,10 @@ paths:
   /published:
     get: { x-partner: false, x-published: true, x-beta: true, responses: {} }
 ";
-    let flags = MarkerFlags {
-        only_marked: Some("x-partner".parse().unwrap()),
+    let flags = ExtensionFlags {
+        filter_by_extension: Some("x-partner".parse().unwrap()),
         // `x-beta` is only on an endpoint that is left out, which is fine.
-        remove_markers: vec![
+        remove_extensions: vec![
             "x-published".parse().unwrap(),
             "x-beta".parse().unwrap(),
         ],
@@ -518,10 +535,10 @@ paths:
 }
 
 #[test]
-fn naming_a_marker_twice_is_the_same_as_naming_it_once() {
-    let flags = MarkerFlags {
-        only_marked: Some("x-published".parse().unwrap()),
-        remove_markers: vec!["x-published".parse().unwrap(); 2],
+fn naming_an_extension_twice_is_the_same_as_naming_it_once() {
+    let flags = ExtensionFlags {
+        filter_by_extension: Some("x-published".parse().unwrap()),
+        remove_extensions: vec!["x-published".parse().unwrap(); 2],
     };
     compile(PUBLISHED, &flags).unwrap();
     let yaml = format!("{}tags: [{{ x-published: true }}]\n", PUBLISHED);
@@ -530,10 +547,10 @@ fn naming_a_marker_twice_is_the_same_as_naming_it_once() {
 }
 
 #[test]
-fn a_marker_that_no_flag_names_stays_in_the_output() {
+fn an_extension_that_no_flag_names_stays_in_the_output() {
     let yaml =
         "paths: { /a: { get: { x-published: true, x-beta: yes, responses: {} } } }";
-    let (output, _) = output_and_warnings(yaml, &only_marked("x-published"));
+    let (output, _) = output_and_warnings(yaml, &filter_by_extension("x-published"));
     assert!(output.contains("x-beta: yes"), "{}", output);
 }
 
@@ -555,7 +572,8 @@ components:
   pathItems: { Elsewhere: { post: {} } }
   schemas: { Made: { type: string }, Other: { type: string } }
 ";
-    let (output, warnings) = output_and_warnings(yaml, &only_marked("x-published"));
+    let (output, warnings) =
+        output_and_warnings(yaml, &filter_by_extension("x-published"));
     let output = serde_yaml::from_str::<serde_json::Value>(&output).unwrap();
     let webhooks = output["webhooks"].as_object().unwrap();
     assert_eq!(webhooks.keys().collect::<Vec<_>>(), ["made"]);
@@ -571,7 +589,7 @@ components:
 }
 
 #[test]
-fn remove_marker_also_works_on_webhooks() {
+fn remove_extension_also_works_on_webhooks() {
     let yaml = "
 webhooks:
   made:
@@ -579,7 +597,7 @@ webhooks:
     post: { x-published: true }
     put: { x-published: false }
 ";
-    let (output, _) = output_and_warnings(yaml, &remove_markers(&["x-published"]));
+    let (output, _) = output_and_warnings(yaml, &remove_extensions(&["x-published"]));
     assert!(output.contains("post:") && output.contains("put:"));
     assert!(!output.contains("x-published"), "{}", output);
 }
@@ -591,7 +609,8 @@ fn components_used_by(operation: &str, components: &str) -> Vec<String> {
         "paths: {{ /a: {{ get: {{ x-published: true, responses: {{}}, {} }} }} }}\ncomponents:\n{}",
         operation, components
     );
-    let Compiled { api, .. } = compile(&yaml, &only_marked("x-published")).unwrap();
+    let Compiled { api, .. } =
+        compile(&yaml, &filter_by_extension("x-published")).unwrap();
     let output = serde_json::to_value(&api).unwrap();
     output["components"]
         .as_object()
@@ -680,7 +699,8 @@ components:
   headers: { H: {}, Extra: {} }
   links: { L: {}, Extra: {} }
 ";
-    let (output, _) = output_and_warnings(response, &only_marked("x-published"));
+    let (output, _) =
+        output_and_warnings(response, &filter_by_extension("x-published"));
     assert!(output.contains("H: {}") && output.contains("L: {}"));
     assert!(!output.contains("Extra"), "{}", output);
 }
@@ -699,7 +719,8 @@ components:
     Base: { members: { a: { mutable: true, schema: { type: string } } } }
     Child: { $includes: Base, members: { b: { mutable: true, schema: { type: string } } } }
 ";
-    let Compiled { api, .. } = compile(yaml, &only_marked("x-published")).unwrap();
+    let Compiled { api, .. } =
+        compile(yaml, &filter_by_extension("x-published")).unwrap();
     let schemas = api.components.schemas.keys().collect::<Vec<_>>();
     assert_eq!(schemas, ["ChildMergePatch"]);
 }
@@ -725,7 +746,8 @@ components:
     ChildPost: { type: string }
     ChildPut: { type: string }
 ";
-    let Compiled { api, .. } = compile(yaml, &only_marked("x-published")).unwrap();
+    let Compiled { api, .. } =
+        compile(yaml, &filter_by_extension("x-published")).unwrap();
     let schemas = api.components.schemas.keys().collect::<Vec<_>>();
     assert_eq!(schemas, ["ChildPost", "ParentPost"]);
 }
@@ -748,7 +770,7 @@ paths:
 ",
             link
         );
-        let error = error(&yaml, &only_marked("x-published"));
+        let error = error(&yaml, &filter_by_extension("x-published"));
         assert!(
             error.contains("`paths[\"/a\"].get.responses.200.links.next` refers to")
                 && error.contains("which is not in the output"),
@@ -756,20 +778,20 @@ paths:
             error
         );
         let published = yaml.replace("x-published: false", "x-published: true");
-        compile(&published, &only_marked("x-published")).unwrap();
-        compile(&yaml, &remove_markers(&["x-published"])).unwrap();
+        compile(&published, &filter_by_extension("x-published")).unwrap();
+        compile(&yaml, &remove_extensions(&["x-published"])).unwrap();
     }
 }
 
 #[test]
 fn a_webhook_named_links_is_not_a_link() {
     let yaml = "webhooks: { links: { post: { x-published: true, operationId: a } } }";
-    let (output, _) = output_and_warnings(yaml, &only_marked("x-published"));
+    let (output, _) = output_and_warnings(yaml, &filter_by_extension("x-published"));
     assert!(output.contains("operationId: a"), "{}", output);
 }
 
 #[test]
-fn a_webhook_with_a_ref_keeps_only_its_own_marked_methods() {
+fn a_webhook_with_a_ref_keeps_only_its_own_published_methods() {
     let yaml = "
 webhooks:
   made:
@@ -777,7 +799,8 @@ webhooks:
     post: { x-published: true }
 components: { pathItems: { P: { put: {} } } }
 ";
-    let (output, warnings) = output_and_warnings(yaml, &only_marked("x-published"));
+    let (output, warnings) =
+        output_and_warnings(yaml, &filter_by_extension("x-published"));
     assert!(output.contains("post: {}"), "{}", output);
     assert!(!output.contains("$ref") && !output.contains("pathItems"));
     assert_eq!(warnings.len(), 1);
@@ -785,7 +808,7 @@ components: { pathItems: { P: { put: {} } } }
 }
 
 #[test]
-fn only_marked_fails_on_a_reference_that_it_cannot_follow() {
+fn filter_by_extension_fails_on_a_reference_that_it_cannot_follow() {
     for (schema, problem) in [
         ("{ $ref: '#gizmo' }", "refers to `#gizmo`"),
         ("{ $dynamicRef: '#node' }", "refers to `#node`"),
@@ -799,7 +822,7 @@ fn only_marked_fails_on_a_reference_that_it_cannot_follow() {
             "webhooks: {{ made: {{ post: {{ x-published: true, requestBody: {{ content: {{ a/b: {{ schema: {} }} }} }} }} }} }}",
             schema
         );
-        let error = error(&yaml, &only_marked("x-published"));
+        let error = error(&yaml, &filter_by_extension("x-published"));
         assert!(
             error.contains(&format!(
                 "`webhooks.made.post.requestBody.content[\"a/b\"].schema` {}",
@@ -809,18 +832,18 @@ fn only_marked_fails_on_a_reference_that_it_cannot_follow() {
             error
         );
         // Nothing is dropped, so there is nothing to follow.
-        compile(&yaml, &remove_markers(&["x-published"])).unwrap();
+        compile(&yaml, &remove_extensions(&["x-published"])).unwrap();
         // It does not matter in a component that is dropped.
         let unused = format!(
             "{}components: {{ headers: {{ A: {{ schema: {} }} }} }}\n",
             PUBLISHED, schema
         );
-        compile(&unused, &only_marked("x-published")).unwrap();
+        compile(&unused, &filter_by_extension("x-published")).unwrap();
     }
 }
 
 #[test]
-fn only_marked_fails_on_an_anchor_in_a_mapping_or_a_link() {
+fn filter_by_extension_fails_on_an_anchor_in_a_mapping_or_a_link() {
     for (content, location) in [
         (
             "{ a/b: { schema: { discriminator: { propertyName: a, mapping: { d: '#dog' } } } } }",
@@ -835,14 +858,14 @@ fn only_marked_fails_on_an_anchor_in_a_mapping_or_a_link() {
             "webhooks: {{ made: {{ post: {{ x-published: true, requestBody: {{ content: {} }} }} }} }}",
             content
         );
-        let error = error(&yaml, &only_marked("x-published"));
+        let error = error(&yaml, &filter_by_extension("x-published"));
         assert!(error.contains(location), "{}", error);
     }
 }
 
 #[test]
-fn marker_keys_must_start_with_x() {
+fn extension_keys_must_start_with_x() {
     for key in ["published", "", "x-", "X-published", "x-published=true"] {
-        assert!(key.parse::<super::MarkerKey>().is_err(), "{:?}", key);
+        assert!(key.parse::<super::ExtensionKey>().is_err(), "{:?}", key);
     }
 }

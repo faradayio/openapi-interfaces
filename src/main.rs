@@ -14,7 +14,7 @@ mod openapi;
 mod parse_error;
 
 use openapi::{
-    endpoints::{Compiled, MarkerFlags, MarkerKey},
+    endpoints::{Compiled, ExtensionFlags, ExtensionKey},
     OpenApi, Scope,
 };
 
@@ -41,13 +41,13 @@ struct Opt {
 
     /// Keep only the endpoints that have `KEY: true`, and the components and tags
     /// that they use. Also removes KEY from the output. KEY must start with `x-`.
-    #[arg(long = "only-marked", value_name = "KEY")]
-    only_marked: Option<MarkerKey>,
+    #[arg(long = "filter-by-extension", value_name = "KEY")]
+    filter_by_extension: Option<ExtensionKey>,
 
     /// Keep every endpoint, and remove only KEY from the output. KEY must start
     /// with `x-`. May be repeated.
-    #[arg(long = "remove-marker", value_name = "KEY")]
-    remove_markers: Vec<MarkerKey>,
+    #[arg(long = "remove-extension", value_name = "KEY")]
+    remove_extensions: Vec<ExtensionKey>,
 }
 
 /// Main entry point. Really just a wrapper for `run` which sets up logging and
@@ -79,9 +79,9 @@ fn run(opt: &Opt) -> Result<()> {
     trace!("Parsed: {:#?}", openapi);
     resolve_included_files(&mut openapi, &opt.input)?;
     trace!("With includes: {:#?}", openapi);
-    let flags = MarkerFlags {
-        only_marked: opt.only_marked.clone(),
-        remove_markers: opt.remove_markers.clone(),
+    let flags = ExtensionFlags {
+        filter_by_extension: opt.filter_by_extension.clone(),
+        remove_extensions: opt.remove_extensions.clone(),
     };
     let Compiled { api, warnings } = openapi.transpile_endpoints(&flags, &scope)?;
     for warning in warnings {
@@ -104,7 +104,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_marked_is_allowed_once_and_remove_marker_is_repeatable() {
+    fn filter_by_extension_is_allowed_once_and_remove_extension_is_repeatable() {
         let parse = |flag: &str| {
             Opt::try_parse_from([
                 "openapi-interfaces",
@@ -115,8 +115,11 @@ mod tests {
                 "x-b",
             ])
         };
-        let error = parse("--only-marked").unwrap_err();
+        let error = parse("--filter-by-extension").unwrap_err();
         assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
-        assert_eq!(parse("--remove-marker").unwrap().remove_markers.len(), 2);
+        assert_eq!(
+            parse("--remove-extension").unwrap().remove_extensions.len(),
+            2
+        );
     }
 }

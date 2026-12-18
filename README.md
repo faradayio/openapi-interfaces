@@ -124,7 +124,7 @@ Possible options are:
 
 ## Compiling one source into several specs
 
-You can compile one source into a public spec and an internal spec. Put a marker on each endpoint. You choose the name of the marker. It must start with `x-`.
+You can compile one source into a public spec and an internal spec. Add a [specification extension](https://spec.openapis.org/oas/v3.1.0#specification-extensions) to each endpoint. An extension is a key that starts with `x-`. You choose its name.
 
 ```yaml
 paths:
@@ -140,12 +140,12 @@ paths:
 
 ```sh
 # Public: only the endpoints that have `x-published: true`, and what they use.
-openapi-interfaces api.interfaces.yml --only-marked x-published -o api.yml
-# Internal: every endpoint, without the marker.
-openapi-interfaces api.interfaces.yml --remove-marker x-published -o api.internal.yml
+openapi-interfaces api.interfaces.yml --filter-by-extension x-published -o api.yml
+# Internal: every endpoint, without the extension.
+openapi-interfaces api.interfaces.yml --remove-extension x-published -o api.internal.yml
 ```
 
-`--only-marked KEY` keeps an endpoint only if you marked it, so a new endpoint is not public by accident:
+`--filter-by-extension KEY` keeps an endpoint only if it has `KEY: true`, so a new endpoint is not public by accident:
 
 | Endpoint | Result |
 |---|---|
@@ -153,21 +153,21 @@ openapi-interfaces api.interfaces.yml --remove-marker x-published -o api.interna
 | `KEY: false` | Not in the output. |
 | No `KEY` | Error. The error names each endpoint with no `KEY`, so every endpoint says whether it is published. |
 
-Components and tags have no markers. `--only-marked` keeps a component if an endpoint in the output uses it, directly or through another component. It keeps a tag if an endpoint in the output has it, and keeps the parents of that tag. This includes the schemas that come from interfaces: if no endpoint in the output uses `WidgetPut`, `WidgetPut` is not in the output.
+Do not add `KEY` to components and tags. `--filter-by-extension` keeps a component if an endpoint in the output uses it, directly or through another component. It keeps a tag if an endpoint in the output has it, and keeps the parents of that tag. This includes the schemas that come from interfaces: if no endpoint in the output uses `WidgetPut`, `WidgetPut` is not in the output.
 
-`--remove-marker KEY` keeps every endpoint and every component, and removes only `KEY`. You can repeat it. You can also use both flags, for example `--only-marked x-partner --remove-marker x-published`. With neither flag, markers stay in the output.
+`--remove-extension KEY` keeps every endpoint and every component, and removes only `KEY`. You can repeat it. You can also use both flags, for example `--filter-by-extension x-partner --remove-extension x-published`. With neither flag, `KEY` stays in the output.
 
-These are errors, for both flags:
+These are errors, for the `KEY` of both flags:
 
-- A marker with a value that is not `true` or `false`, such as `"true"`, `yes` or `1`.
-- A marker that is not on an endpoint. **A marker cannot hide a field.** Every field of a schema that a public endpoint uses is public.
-- A marker that is on no endpoint, which is usually a spelling error. For `--only-marked`, at least one endpoint must have `KEY: true`.
+- `KEY` with a value that is not `true` or `false`, such as `"true"`, `yes` or `1`.
+- `KEY` in a place that is not an endpoint. **`KEY` cannot hide a field.** Every field of a schema that a public endpoint uses is public.
+- `KEY` on no endpoint, which is usually a spelling error. For `--filter-by-extension`, at least one endpoint must have `KEY: true`.
 
 It is also an error if an endpoint in the output has a link to an endpoint that is not in the output.
 
 More details:
 
-- A webhook follows the same rules as an endpoint in `paths`. Each operation in the `additionalOperations` of a webhook is an endpoint, and needs its own marker. A `$ref` in a webhook cannot have a marker, so `--only-marked` removes it with a warning.
-- `--only-marked` does not change the other top-level parts of the spec, such as `info` and `servers`. It also does not change `x-` keys, or look for references inside them.
-- `--only-marked` follows references such as `#/components/schemas/Widget`. A reference to an anchor, such as `#widget`, is an error. If a reference starts with a file name or a URL, `--only-marked` ignores it, even if it names the same file.
-- If a schema has a `discriminator`, list its subtypes in `oneOf` or `mapping`. `--only-marked` does not find a subtype that only refers to its parent with `allOf`.
+- A webhook follows the same rules as an endpoint in `paths`. Each operation in the `additionalOperations` of a webhook is an endpoint, and needs its own `KEY`. A `$ref` in a webhook cannot have `KEY`, so `--filter-by-extension` removes it with a warning.
+- `--filter-by-extension` does not change the other top-level parts of the spec, such as `info` and `servers`. It also does not change `x-` keys, or look for references inside them.
+- `--filter-by-extension` follows references such as `#/components/schemas/Widget`. A reference to an anchor, such as `#widget`, is an error. If a reference starts with a file name or a URL, `--filter-by-extension` ignores it, even if it names the same file.
+- If a schema has a `discriminator`, list its subtypes in `oneOf` or `mapping`. `--filter-by-extension` does not find a subtype that only refers to its parent with `allOf`.

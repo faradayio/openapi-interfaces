@@ -109,7 +109,7 @@ fn check_endpoint_references(
         .chain(missing_endpoints)
         .map(|(from, target)| {
             format!(
-                "`{}` refers to {}, which is not in the output. Check the spelling, mark that endpoint too, or remove the reference.",
+                "`{}` refers to {}, which is not in the output. Check the spelling, publish that endpoint too, or remove the reference.",
                 from, target
             )
         })
@@ -131,7 +131,7 @@ fn check_can_follow(doc: &Value, is_kept: &dyn Fn(&Path) -> bool) -> Result<()> 
         for (from, text) in reference_texts(path, part) {
             if is_anchor(text) {
                 problems.push(format!(
-                    "`{from}` refers to `{text}`, but `--only-marked` cannot follow an anchor. Write the full path, such as `#/components/schemas/Widget`."
+                    "`{from}` refers to `{text}`, but `--filter-by-extension` cannot follow an anchor. Write the full path, such as `#/components/schemas/Widget`."
                 ));
             } else if ref_path(text).is_some_and(|target| target.holds_components()) {
                 problems.push(format!(

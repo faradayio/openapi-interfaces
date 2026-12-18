@@ -1,7 +1,0 @@
-# Markers in an included file work the same way. Compiling this file with
-# `--only-marked x-published` gives the `/open` endpoint and the `Open` schema.
-openapi: "3.1.0"
-info:
-  title: Included markers
-$includeFiles:
-  - included.yml

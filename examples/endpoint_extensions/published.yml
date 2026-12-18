@@ -1,4 +1,4 @@
-# `source.yml` compiled with `--only-marked x-published`.
+# `source.yml` compiled with `--filter-by-extension x-published`.
 openapi: "3.1.0"
 info:
   title: Widgets

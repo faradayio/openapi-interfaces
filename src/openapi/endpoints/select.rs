@@ -1,4 +1,4 @@
-//! Check the markers, and remove the endpoints that are not chosen.
+//! Check the extensions, and remove the endpoints that are not chosen.
 
 use std::collections::BTreeMap;
 
@@ -9,30 +9,30 @@ use super::{
     fail_if_any,
     path::{Path, ENDPOINT_SECTIONS},
     structure::visit_key,
-    MarkerFlags, MarkerKey,
+    ExtensionFlags, ExtensionKey,
 };
 use crate::openapi::OpenApi;
 
-/// Keep only the endpoints that `flags` choose, and remove the markers that
+/// Keep only the endpoints that `flags` choose, and remove the extensions that
 /// `flags` name. Returns a warning for each webhook `$ref` that we removed.
 pub(super) fn select_endpoints(
     api: &mut OpenApi,
-    flags: &MarkerFlags,
+    flags: &ExtensionFlags,
 ) -> Result<Vec<String>> {
-    if flags.only_marked.is_none() && flags.remove_markers.is_empty() {
+    if flags.filter_by_extension.is_none() && flags.remove_extensions.is_empty() {
         return Ok(vec![]);
     }
     let source = serde_json::to_value(&*api)?;
-    check_markers(&source, flags)?;
+    check_extensions(&source, flags)?;
 
     let mut warnings = vec![];
-    if let Some(marker) = &flags.only_marked {
+    if let Some(extension) = &flags.filter_by_extension {
         warnings = ref_warnings(&source);
-        keep_only_marked(api, marker);
-        remove_marker(api, marker);
+        filter_endpoints(api, extension);
+        remove_extension(api, extension);
     }
-    for marker in &flags.remove_markers {
-        remove_marker(api, marker);
+    for extension in &flags.remove_extensions {
+        remove_extension(api, extension);
     }
     Ok(warnings)
 }
@@ -42,7 +42,7 @@ type Endpoints<'a> = BTreeMap<Path, &'a Value>;
 
 /// Is `key` an HTTP method, in an OpenAPI Path Item? Anything that is not a known
 /// field is a method, so that we never keep a method that we do not know, such as
-/// `query`, without a marker.
+/// `query`, without an extension.
 fn is_method(key: &str) -> bool {
     !matches!(
         key,
@@ -67,7 +67,7 @@ fn endpoints(source: &Value) -> Endpoints<'_> {
             }
             let additional_at = item_at.key("additionalOperations");
             for (method, operation) in entries(&item["additionalOperations"]) {
-                // Otherwise it is a misplaced marker or `x-` data, not an operation.
+                // Otherwise it is a misplaced extension or `x-` data, not an operation.
                 if operation.is_object() || !method.starts_with("x-") {
                     endpoints.insert(additional_at.key(method), operation);
                 }
@@ -82,49 +82,53 @@ fn entries(value: &Value) -> impl Iterator<Item = (&String, &Value)> {
     value.as_object().into_iter().flatten()
 }
 
-/// Fail if a marker is in the wrong place, has a value that is not a boolean, or
-/// has no effect anywhere. With `--only-marked`, also fail if an endpoint does not
-/// say whether it is published.
-fn check_markers(source: &Value, flags: &MarkerFlags) -> Result<()> {
+/// Fail if an extension that `flags` name is in the wrong place, has a value that is
+/// not a boolean, or has no effect anywhere. With `--filter-by-extension`, also fail
+/// if an endpoint does not say whether it is published.
+fn check_extensions(source: &Value, flags: &ExtensionFlags) -> Result<()> {
     let endpoints = endpoints(source);
     let mut problems = vec![];
-    for marker in named_markers(flags) {
-        let wrong = wrong_markers(source, &endpoints, marker);
-        // If a marker is wrong, that explains why no endpoint has it.
+    for extension in named_extensions(flags) {
+        let wrong = wrong_extensions(source, &endpoints, extension);
+        // If an extension is wrong, that explains why no endpoint has it.
         if wrong.is_empty() {
-            problems.extend(no_effect(&endpoints, marker, flags));
+            problems.extend(no_effect(&endpoints, extension, flags));
         }
         problems.extend(wrong);
     }
-    if let Some(marker) = &flags.only_marked {
-        problems.extend(unmarked_endpoints(&endpoints, marker));
-        problems.extend(unreadable_webhooks(source, marker));
+    if let Some(extension) = &flags.filter_by_extension {
+        problems.extend(endpoints_without(&endpoints, extension));
+        problems.extend(unreadable_webhooks(source, extension));
     }
     fail_if_any(
-        &format!("found {} problem(s) with markers", problems.len()),
+        &format!("found {} problem(s) with extensions", problems.len()),
         &problems,
     )
 }
 
-/// Every marker that `flags` name, without duplicates.
-fn named_markers(flags: &MarkerFlags) -> Vec<&MarkerKey> {
-    let mut markers = vec![];
-    for marker in flags.only_marked.iter().chain(&flags.remove_markers) {
-        if !markers.contains(&marker) {
-            markers.push(marker);
+/// Every extension that `flags` name, without duplicates.
+fn named_extensions(flags: &ExtensionFlags) -> Vec<&ExtensionKey> {
+    let mut extensions = vec![];
+    for extension in flags
+        .filter_by_extension
+        .iter()
+        .chain(&flags.remove_extensions)
+    {
+        if !extensions.contains(&extension) {
+            extensions.push(extension);
         }
     }
-    markers
+    extensions
 }
 
-/// Describe each `marker` that is not on an endpoint, or is not a boolean.
-fn wrong_markers(
+/// Describe each `extension` that is not on an endpoint, or is not a boolean.
+fn wrong_extensions(
     source: &Value,
     endpoints: &Endpoints<'_>,
-    marker: &MarkerKey,
+    extension: &ExtensionKey,
 ) -> Vec<String> {
     let mut problems = vec![];
-    visit_key(source, &marker.0, &mut |path, value| {
+    visit_key(source, &extension.0, &mut |path, value| {
         if !endpoints.contains_key(path) {
             let location = if path.is_root() {
                 "The top level of the spec".to_owned()
@@ -132,11 +136,11 @@ fn wrong_markers(
                 format!("`{}`", path)
             };
             problems.push(format!(
-                "{location} has `{marker}`, but a marker works only on an endpoint, beside `responses`. Remove it."
+                "{location} has `{extension}`, but this extension works only on an endpoint, beside `responses`. Remove it."
             ));
         } else if !value.is_boolean() {
             problems.push(format!(
-                "`{path}` sets `{marker}` to {}. It must be `true` or `false`.",
+                "`{path}` sets `{extension}` to {}. It must be `true` or `false`.",
                 describe(value)
             ));
         }
@@ -144,33 +148,36 @@ fn wrong_markers(
     problems
 }
 
-/// Describe why `marker` has no effect, if no endpoint has it.
+/// Describe why `extension` has no effect, if no endpoint has it.
 fn no_effect(
     endpoints: &Endpoints<'_>,
-    marker: &MarkerKey,
-    flags: &MarkerFlags,
+    extension: &ExtensionKey,
+    flags: &ExtensionFlags,
 ) -> Option<String> {
-    let mut values = endpoints.values().filter_map(|e| e.get(&marker.0));
-    if flags.only_marked.as_ref() == Some(marker) {
+    let mut values = endpoints.values().filter_map(|e| e.get(&extension.0));
+    if flags.filter_by_extension.as_ref() == Some(extension) {
         let is_published = values.any(|value| value == &Value::Bool(true));
         (!is_published).then(|| format!(
-            "no endpoint has `{marker}: true`, so `--only-marked {marker}` would keep nothing. Check the spelling, or mark an endpoint."
+            "no endpoint has `{extension}: true`, so `--filter-by-extension {extension}` would keep nothing. Check the spelling, or add `{extension}: true` to an endpoint."
         ))
     } else {
         values.next().is_none().then(|| format!(
-            "no endpoint has `{marker}`, so `--remove-marker {marker}` has nothing to remove. Check the spelling."
+            "no endpoint has `{extension}`, so `--remove-extension {extension}` has nothing to remove. Check the spelling."
         ))
     }
 }
 
-/// Describe each endpoint that has no `marker`.
-fn unmarked_endpoints(endpoints: &Endpoints<'_>, marker: &MarkerKey) -> Vec<String> {
+/// Describe each endpoint that has no `extension`.
+fn endpoints_without(
+    endpoints: &Endpoints<'_>,
+    extension: &ExtensionKey,
+) -> Vec<String> {
     endpoints
         .iter()
-        .filter(|(_, endpoint)| endpoint.get(&marker.0).is_none())
+        .filter(|(_, endpoint)| endpoint.get(&extension.0).is_none())
         .map(|(path, _)| {
             format!(
-                "`{path}` has no `{marker}`. Add `{marker}: true` to publish it, or `{marker}: false` to keep it private."
+                "`{path}` has no `{extension}`. Add `{extension}: true` to publish it, or `{extension}: false` to keep it private."
             )
         })
         .collect()
@@ -178,12 +185,12 @@ fn unmarked_endpoints(endpoints: &Endpoints<'_>, marker: &MarkerKey) -> Vec<Stri
 
 /// Describe each part of `webhooks` that should hold endpoints, but is not a
 /// mapping. Otherwise we would remove it without saying so.
-fn unreadable_webhooks(source: &Value, marker: &MarkerKey) -> Vec<String> {
+fn unreadable_webhooks(source: &Value, extension: &ExtensionKey) -> Vec<String> {
     let webhooks_at = Path::of(&["webhooks"]);
     let mut holders = vec![(webhooks_at.clone(), &source["webhooks"])];
     for (name, item) in entries(&source["webhooks"]) {
-        // We already reported a marker that is here.
-        if *name != marker.0 {
+        // We already reported an extension that is here.
+        if *name != extension.0 {
             let item_at = webhooks_at.key(name);
             let additional = &item["additionalOperations"];
             holders.push((item_at.key("additionalOperations"), additional));
@@ -212,34 +219,35 @@ fn describe(value: &Value) -> String {
     }
 }
 
-/// Describe each webhook with a `$ref`, which cannot have a marker.
+/// Describe each webhook with a `$ref`, which cannot have an extension.
 fn ref_warnings(source: &Value) -> Vec<String> {
     let webhooks = source["webhooks"].as_object().into_iter().flatten();
     webhooks
         .filter(|(_, item)| item.get("$ref").is_some())
         .map(|(name, _)| {
             format!(
-                "`{}` has a `$ref`, which cannot have a marker, so what it refers to is not in the output. To keep it, write its methods here.",
+                "`{}` has a `$ref`, which cannot have an extension, so what it refers to is not in the output. To keep it, write its methods here.",
                 Path::of(&["webhooks", name])
             )
         })
         .collect()
 }
 
-/// Remove every endpoint that does not have `marker: true`, and each path and
+/// Remove every endpoint that does not have `extension: true`, and each path and
 /// webhook that then has no endpoints.
-fn keep_only_marked(api: &mut OpenApi, marker: &MarkerKey) {
+fn filter_endpoints(api: &mut OpenApi, extension: &ExtensionKey) {
     let is_true = |value: Option<&Value>| value == Some(&Value::Bool(true));
     api.paths.retain(|_, operations| {
-        operations
-            .retain(|_, operation| is_true(operation.unknown_fields.get(&marker.0)));
+        operations.retain(|_, operation| {
+            is_true(operation.unknown_fields.get(&extension.0))
+        });
         !operations.is_empty()
     });
 
     let webhooks = match api.unknown_fields.get_mut("webhooks") {
         Some(Value::Object(webhooks)) => webhooks,
         _ => {
-            // `check_markers` allows only an empty key here.
+            // `check_extensions` allows only an empty key here.
             api.unknown_fields.remove("webhooks");
             return;
         }
@@ -249,12 +257,12 @@ fn keep_only_marked(api: &mut OpenApi, marker: &MarkerKey) {
             Value::Object(item) => item,
             _ => return false,
         };
-        // It could refer to methods that have no marker.
+        // It could refer to methods that have no extension.
         item.remove("$ref");
-        item.retain(|key, value| !is_method(key) || is_true(value.get(&marker.0)));
+        item.retain(|key, value| !is_method(key) || is_true(value.get(&extension.0)));
         let has_additional = match item.get_mut("additionalOperations") {
             Some(Value::Object(additional)) => {
-                additional.retain(|_, operation| is_true(operation.get(&marker.0)));
+                additional.retain(|_, operation| is_true(operation.get(&extension.0)));
                 !additional.is_empty()
             }
             _ => false,
@@ -269,10 +277,10 @@ fn keep_only_marked(api: &mut OpenApi, marker: &MarkerKey) {
     }
 }
 
-/// Remove `marker` from every endpoint.
-fn remove_marker(api: &mut OpenApi, marker: &MarkerKey) {
+/// Remove `extension` from every endpoint.
+fn remove_extension(api: &mut OpenApi, extension: &ExtensionKey) {
     for operation in api.paths.values_mut().flat_map(|item| item.values_mut()) {
-        operation.unknown_fields.remove(&marker.0);
+        operation.unknown_fields.remove(&extension.0);
     }
     let webhooks = api
         .unknown_fields
@@ -283,20 +291,20 @@ fn remove_marker(api: &mut OpenApi, marker: &MarkerKey) {
     for item in webhooks.filter_map(Value::as_object_mut) {
         for (key, value) in item.iter_mut() {
             if is_method(key) {
-                remove_key(value, marker);
+                remove_key(value, extension);
             } else if key == "additionalOperations" {
                 let operations = value.as_object_mut().into_iter();
                 operations
                     .flat_map(Map::values_mut)
-                    .for_each(|operation| remove_key(operation, marker));
+                    .for_each(|operation| remove_key(operation, extension));
             }
         }
     }
 }
 
-/// Remove `marker` from `operation`.
-fn remove_key(operation: &mut Value, marker: &MarkerKey) {
+/// Remove `extension` from `operation`.
+fn remove_key(operation: &mut Value, extension: &ExtensionKey) {
     if let Value::Object(operation) = operation {
-        operation.remove(&marker.0);
+        operation.remove(&extension.0);
     }
 }

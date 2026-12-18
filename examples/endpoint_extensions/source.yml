@@ -1,7 +1,7 @@
 # One source for two specs:
 #
-#   --only-marked x-published     makes `published.yml`
-#   --remove-marker x-published   keeps every endpoint, without the marker
+#   --filter-by-extension x-published   makes `published.yml`
+#   --remove-extension x-published      keeps every endpoint, without the extension
 openapi: "3.1.0"
 info:
   title: Widgets
