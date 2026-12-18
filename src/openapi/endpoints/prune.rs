@@ -3,12 +3,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use anyhow::Result;
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 use super::{
     fail_if_any,
-    path::{Path, Segment},
-    references::collect_references,
+    path::Path,
+    references::{collect_references, ref_path, reference_texts, Reference},
     structure::{visit_parts, Kind},
 };
 use crate::openapi::OpenApi;
@@ -47,16 +47,16 @@ pub(super) fn remove_unused(api: &mut OpenApi) -> Result<()> {
             _ => true,
         }
     });
-    remove_unused_tags(api, &used_tags(&doc, &is_kept));
+    remove_unused_tags(api, used_tags(&doc, &is_kept));
     Ok(())
 }
 
 /// Every component that something outside `components` refers to, directly or
 /// through another component.
-fn used_components(references: &[(Path, Path)]) -> BTreeSet<Path> {
+fn used_components(references: &[Reference]) -> BTreeSet<Path> {
     let mut pending = vec![];
     let mut used_by = BTreeMap::<Path, Vec<Path>>::new();
-    for (from, target) in references {
+    for Reference { from, target } in references {
         let target = match target.component() {
             Some(target) => target,
             None => continue,
@@ -78,7 +78,7 @@ fn used_components(references: &[(Path, Path)]) -> BTreeSet<Path> {
 /// Fail if a part that we keep refers to an endpoint that is not in `doc`.
 fn check_endpoint_references(
     doc: &Value,
-    references: &[(Path, Path)],
+    references: &[Reference],
     is_kept: &dyn Fn(&Path) -> bool,
 ) -> Result<()> {
     let mut operation_ids = BTreeSet::new();
@@ -101,15 +101,15 @@ fn check_endpoint_references(
         .map(|(from, id)| (from, format!("operation `{}`", id)));
     let missing_endpoints = references
         .iter()
-        .filter(|(from, target)| {
-            is_kept(from) && is_in_endpoints(target) && target.lookup(doc).is_none()
+        .filter(|Reference { from, target }| {
+            is_kept(from) && target.is_in_endpoints() && target.lookup(doc).is_none()
         })
-        .map(|(from, target)| (from.clone(), format!("`{}`", target)));
+        .map(|Reference { from, target }| (from.clone(), format!("`{}`", target)));
     let problems = missing_ids
         .chain(missing_endpoints)
         .map(|(from, target)| {
             format!(
-                "`{}` refers to {}, which is not in the output. Mark that endpoint too, or remove the reference.",
+                "`{}` refers to {}, which is not in the output. Check the spelling, mark that endpoint too, or remove the reference.",
                 from, target
             )
         })
@@ -128,11 +128,14 @@ fn check_can_follow(doc: &Value, is_kept: &dyn Fn(&Path) -> bool) -> Result<()> 
         if !is_kept(path) {
             return;
         }
-        for key in ["$ref", "$dynamicRef"] {
-            let target = part.get(key).and_then(Value::as_str);
-            if let Some(target) = target.filter(|target| is_anchor(target)) {
+        for (from, text) in reference_texts(path, part) {
+            if is_anchor(text) {
                 problems.push(format!(
-                    "`{path}` refers to `{target}`, but `--only-marked` cannot follow an anchor. Use a `$ref` such as `#/components/schemas/Widget`."
+                    "`{from}` refers to `{text}`, but `--only-marked` cannot follow an anchor. Write the full path, such as `#/components/schemas/Widget`."
+                ));
+            } else if ref_path(text).is_some_and(|target| target.holds_components()) {
+                problems.push(format!(
+                    "`{from}` refers to `{text}`, which is not one component. Add the name of the component, such as `#/components/schemas/Widget`."
                 ));
             }
         }
@@ -158,20 +161,12 @@ fn is_anchor(target: &str) -> bool {
         .is_some_and(|fragment| !fragment.is_empty() && !fragment.starts_with('/'))
 }
 
-/// Is `path` in `paths` or `webhooks`?
-fn is_in_endpoints(path: &Path) -> bool {
-    matches!(
-        path.0.first(),
-        Some(Segment::Key(section)) if section == "paths" || section == "webhooks"
-    )
-}
-
 /// The name of every tag on an operation that we keep.
 fn used_tags(doc: &Value, is_kept: &dyn Fn(&Path) -> bool) -> BTreeSet<String> {
     let mut used = BTreeSet::new();
     visit_parts(doc, &mut |_, path, part| {
         // At the top level, `tags` declares tags and does not use them.
-        if path.0.is_empty() || !is_kept(path) {
+        if path.is_root() || !is_kept(path) {
             return;
         }
         let names = part.get("tags").and_then(Value::as_array);
@@ -186,18 +181,27 @@ fn used_tags(doc: &Value, is_kept: &dyn Fn(&Path) -> bool) -> BTreeSet<String> {
     used
 }
 
-/// Remove each declaration of a tag that is not in `used`.
-fn remove_unused_tags(api: &mut OpenApi, used: &BTreeSet<String>) {
+/// Remove each declaration of a tag that is not in `used`, and is not a parent of a
+/// tag in `used`.
+fn remove_unused_tags(api: &mut OpenApi, mut used: BTreeSet<String>) {
     let tags = match api.unknown_fields.get_mut("tags") {
         Some(Value::Array(tags)) => tags,
         _ => return,
     };
-    let name = |tag: &Map<String, Value>| tag.get("name")?.as_str().map(str::to_owned);
-    tags.retain(|tag| {
-        tag.as_object()
-            .and_then(name)
-            .is_some_and(|name| used.contains(&name))
-    });
+    let parents = tags
+        .iter()
+        .filter_map(|tag| Some((tag.get("name")?.as_str()?, tag.get("parent")?)))
+        .collect::<BTreeMap<_, _>>();
+    let mut pending = used.iter().cloned().collect::<Vec<_>>();
+    while let Some(tag) = pending.pop() {
+        if let Some(Value::String(parent)) = parents.get(tag.as_str()) {
+            if used.insert(parent.clone()) {
+                pending.push(parent.clone());
+            }
+        }
+    }
+    let name = |tag: &Value| tag.get("name")?.as_str().map(str::to_owned);
+    tags.retain(|tag| name(tag).is_some_and(|name| used.contains(&name)));
     if tags.is_empty() {
         api.unknown_fields.remove("tags");
     }

@@ -153,7 +153,7 @@ openapi-interfaces api.interfaces.yml --remove-marker x-published -o api.interna
 | `KEY: false` | Not in the output. |
 | No `KEY` | Error. The error names each endpoint with no `KEY`, so every endpoint says whether it is published. |
 
-Components and tags have no markers. `--only-marked` keeps a component if an endpoint in the output uses it, directly or through another component. It keeps a tag if an endpoint in the output has it. This includes the schemas that come from interfaces: if no endpoint in the output uses `WidgetPut`, `WidgetPut` is not in the output.
+Components and tags have no markers. `--only-marked` keeps a component if an endpoint in the output uses it, directly or through another component. It keeps a tag if an endpoint in the output has it, and keeps the parents of that tag. This includes the schemas that come from interfaces: if no endpoint in the output uses `WidgetPut`, `WidgetPut` is not in the output.
 
 `--remove-marker KEY` keeps every endpoint and every component, and removes only `KEY`. You can repeat it. You can also use both flags, for example `--only-marked x-partner --remove-marker x-published`. With neither flag, markers stay in the output.
 
@@ -167,7 +167,7 @@ It is also an error if an endpoint in the output has a link to an endpoint that 
 
 More details:
 
-- A webhook follows the same rules as an endpoint in `paths`. A `$ref` in a webhook cannot have a marker, so `--only-marked` removes it with a warning.
+- A webhook follows the same rules as an endpoint in `paths`. Each operation in the `additionalOperations` of a webhook is an endpoint, and needs its own marker. A `$ref` in a webhook cannot have a marker, so `--only-marked` removes it with a warning.
 - `--only-marked` does not change the other top-level parts of the spec, such as `info` and `servers`. It also does not change `x-` keys, or look for references inside them.
 - `--only-marked` follows references such as `#/components/schemas/Widget`. A reference to an anchor, such as `#widget`, is an error. If a reference starts with a file name or a URL, `--only-marked` ignores it, even if it names the same file.
 - If a schema has a `discriminator`, list its subtypes in `oneOf` or `mapping`. `--only-marked` does not find a subtype that only refers to its parent with `allOf`.

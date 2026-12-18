@@ -4,55 +4,90 @@ use serde_json::{Map, Value};
 
 use super::{path::Path, structure::visit_parts};
 
-/// Find every reference in `doc`. Each comes with the path of the part that
-/// holds it.
-pub(super) fn collect_references(doc: &Value) -> Vec<(Path, Path)> {
+/// A reference from one part of a document to another.
+#[derive(Clone, Debug)]
+pub(super) struct Reference {
+    /// The path of the part that holds the reference.
+    pub(super) from: Path,
+    /// The path of what it refers to, which may not exist.
+    pub(super) target: Path,
+}
+
+/// Find every reference in `doc`.
+pub(super) fn collect_references(doc: &Value) -> Vec<Reference> {
     let mut references = vec![];
     visit_parts(doc, &mut |_, path, part| {
-        part_references(path, part, &mut references)
+        for (from, text) in reference_keywords(path, part) {
+            let target = ref_path(text);
+            references.extend(target.map(|target| Reference { from, target }));
+        }
+        for (from, text) in mapping_values(path, part) {
+            let target = mapping_path(text);
+            references.extend(target.map(|target| Reference { from, target }));
+        }
+        references.extend(security_references(path, part));
     });
     references
 }
 
-/// Find the references that `part`, which is at `path`, holds itself: `$ref`,
-/// `operationRef`, a discriminator mapping and security requirements.
-fn part_references(
+/// Find the text of every reference that `part`, which is at `path`, holds itself.
+/// Each comes with the path of the part that holds it. Security requirements have
+/// names and not references, so this does not include them.
+pub(super) fn reference_texts<'a>(
     path: &Path,
-    part: &Map<String, Value>,
-    out: &mut Vec<(Path, Path)>,
-) {
-    for key in ["$ref", "operationRef"] {
-        let target = part.get(key).and_then(Value::as_str);
-        if let Some(target) = target.and_then(ref_path) {
-            out.push((path.clone(), target));
+    part: &'a Map<String, Value>,
+) -> Vec<(Path, &'a str)> {
+    let mut texts = reference_keywords(path, part);
+    texts.extend(mapping_values(path, part));
+    texts
+}
+
+/// The value of each keyword in `part` whose value is a reference.
+fn reference_keywords<'a>(
+    path: &Path,
+    part: &'a Map<String, Value>,
+) -> Vec<(Path, &'a str)> {
+    ["$ref", "$dynamicRef", "operationRef"]
+        .iter()
+        .filter_map(|&key| part.get(key)?.as_str())
+        .map(|text| (path.clone(), text))
+        .collect()
+}
+
+/// The values of the discriminator mapping in `part`.
+fn mapping_values<'a>(
+    path: &Path,
+    part: &'a Map<String, Value>,
+) -> Vec<(Path, &'a str)> {
+    let mapping_at = path.key("discriminator").key("mapping");
+    part.get("discriminator")
+        .and_then(|discriminator| discriminator.get("mapping"))
+        .and_then(Value::as_object)
+        .into_iter()
+        .flatten()
+        .filter_map(|(name, text)| Some((mapping_at.key(name), text.as_str()?)))
+        .collect()
+}
+
+/// The security schemes that the security requirements of `part` name.
+fn security_references(path: &Path, part: &Map<String, Value>) -> Vec<Reference> {
+    let mut references = vec![];
+    let requirements = part.get("security").and_then(Value::as_array);
+    let security_at = path.key("security");
+    for (index, requirement) in requirements.into_iter().flatten().enumerate() {
+        for scheme in requirement.as_object().into_iter().flat_map(Map::keys) {
+            references.push(Reference {
+                from: security_at.index(index),
+                target: Path::component_of("securitySchemes", scheme),
+            });
         }
     }
-    if let Some(Value::Object(mapping)) =
-        part.get("discriminator").and_then(|d| d.get("mapping"))
-    {
-        let mapping_at = path.key("discriminator").key("mapping");
-        for (name, target) in mapping {
-            if let Some(target) = target.as_str().and_then(mapping_path) {
-                out.push((mapping_at.key(name), target));
-            }
-        }
-    }
-    if let Some(Value::Array(requirements)) = part.get("security") {
-        let security_at = path.key("security");
-        for (index, requirement) in requirements.iter().enumerate() {
-            for scheme in requirement.as_object().into_iter().flat_map(Map::keys) {
-                out.push((
-                    security_at.index(index),
-                    Path::component_of("securitySchemes", scheme),
-                ));
-            }
-        }
-    }
+    references
 }
 
 /// A local `$ref` value, as a path. Returns `None` for a reference to another
 /// file.
-fn ref_path(reference: &str) -> Option<Path> {
+pub(super) fn ref_path(reference: &str) -> Option<Path> {
     let fragment = reference.strip_prefix('#')?;
     Some(Path::from_pointer(&percent_decode(fragment)))
 }

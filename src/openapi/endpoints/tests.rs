@@ -140,7 +140,7 @@ webhooks:
 ";
     assert_eq!(
         error(yaml, &only_marked("x-published")),
-        "found 3 endpoint(s) with no `x-published` marker:
+        "found 3 problem(s) with markers:
   - `paths[\"/forgotten\"].get` has no `x-published`. Add `x-published: true` to publish it, or `x-published: false` to keep it private.
   - `paths[\"/forgotten\"].post` has no `x-published`. Add `x-published: true` to publish it, or `x-published: false` to keep it private.
   - `webhooks.lost.post` has no `x-published`. Add `x-published: true` to publish it, or `x-published: false` to keep it private."
@@ -235,6 +235,26 @@ fn a_marker_that_is_not_on_an_endpoint_is_an_error_for_both_flags() {
             "`components.parameters.A.examples.b`",
         ),
         (
+            "the webhooks",
+            "webhooks: { x-published: true, made: { post: { x-published: true } } }\n",
+            "`webhooks`",
+        ),
+        (
+            "the callbacks of a webhook",
+            "webhooks: { made: { post: { x-published: true, callbacks: { x-published: yes } } } }\n",
+            "`webhooks.made.post.callbacks`",
+        ),
+        (
+            "the parameters",
+            "components: { parameters: { x-published: true } }\n",
+            "`components.parameters`",
+        ),
+        (
+            "the additional operations of a webhook",
+            "webhooks: { made: { additionalOperations: { x-published: true, LINK: { x-published: true } } } }\n",
+            "`webhooks.made.additionalOperations`",
+        ),
+        (
             "an operation that is not an endpoint",
             "components: { pathItems: { A: { get: { x-published: true } } } }\n",
             "`components.pathItems.A.get`",
@@ -266,7 +286,7 @@ fn a_marker_on_an_interface_or_a_member_is_an_error() {
             PUBLISHED, interface
         );
         let error = error(&yaml, &only_marked("x-published"));
-        assert!(error.contains("x-published"), "{}", error);
+        assert!(error.contains("unknown field `x-published`"), "{}", error);
     }
 }
 
@@ -278,10 +298,16 @@ paths:
   /a:
     get: { x-published: 1, responses: {} }
     post: { x-published: yes, responses: {} }
+    put: { responses: {} }
 ";
     let error = error(yaml, &only_marked("x-published"));
-    for location in ["paths[\"/a\"].get", "paths[\"/a\"].post", "tags[0]"] {
-        assert!(error.contains(location), "{}", error);
+    for problem in [
+        "`paths[\"/a\"].get` sets",
+        "`paths[\"/a\"].post` sets",
+        "`paths[\"/a\"].put` has no `x-published`",
+        "`tags[0]` has `x-published`",
+    ] {
+        assert!(error.contains(problem), "{}", error);
     }
 }
 
@@ -327,6 +353,134 @@ fn only_marked_fails_when_it_would_keep_no_endpoint() {
             error
         );
     }
+}
+
+#[test]
+fn only_marked_names_unmarked_endpoints_even_if_none_is_published() {
+    let yaml = "
+paths:
+  /a: { get: { responses: {} } }
+  /b: { get: { x-published: false, responses: {} } }
+";
+    let error = error(yaml, &only_marked("x-published"));
+    assert!(error.contains("no endpoint has `x-published: true`"));
+    assert!(error.contains("`paths[\"/a\"].get` has no `x-published`"));
+    assert!(!error.contains("/b"), "{}", error);
+}
+
+#[test]
+fn only_marked_fails_on_webhooks_that_it_cannot_read() {
+    for (webhooks, location) in [
+        ("[1]", "`webhooks`"),
+        ("{ made: [1] }", "`webhooks.made`"),
+        (
+            "{ made: { additionalOperations: [1] } }",
+            "`webhooks.made.additionalOperations`",
+        ),
+    ] {
+        let yaml = format!("{}webhooks: {}\n", PUBLISHED, webhooks);
+        let error = error(&yaml, &only_marked("x-published"));
+        assert!(
+            error.contains(&format!("{} must be a mapping", location)),
+            "{}",
+            error
+        );
+    }
+    // An empty key has no endpoints.
+    let yaml = format!("{}webhooks:\n", PUBLISHED);
+    compile(&yaml, &only_marked("x-published")).unwrap();
+}
+
+#[test]
+fn each_additional_operation_of_a_webhook_is_an_endpoint() {
+    let yaml = "
+webhooks:
+  made:
+    additionalOperations:
+      LINK: { x-published: true, operationId: link }
+      PURGE: { x-published: false, operationId: purge }
+  hidden:
+    additionalOperations:
+      LINK: { x-published: false, operationId: hidden }
+  empty:
+    additionalOperations:
+";
+    let (output, _) = output_and_warnings(yaml, &only_marked("x-published"));
+    let output = serde_yaml::from_str::<serde_json::Value>(&output).unwrap();
+    assert_eq!(
+        output["webhooks"],
+        serde_json::json!({
+            "made": { "additionalOperations": { "LINK": { "operationId": "link" } } }
+        })
+    );
+
+    let (output, _) = output_and_warnings(yaml, &remove_markers(&["x-published"]));
+    assert!(output.contains("purge") && output.contains("hidden"));
+    assert!(!output.contains("x-published"), "{}", output);
+
+    let misplaced =
+        "webhooks: { made: { additionalOperations: { x-published: true } } }";
+    let misplaced = error(misplaced, &only_marked("x-published"));
+    assert!(misplaced.contains("found 1 problem(s)"), "{}", misplaced);
+
+    let unmarked = "webhooks: { made: { additionalOperations: { LINK: {} } } }";
+    assert!(error(unmarked, &only_marked("x-published"))
+        .contains("`webhooks.made.additionalOperations.LINK` has no `x-published`"));
+}
+
+#[test]
+fn a_boolean_schema_with_the_name_of_a_marker_is_not_a_marker() {
+    let yaml = format!(
+        "{}components: {{ parameters: {{ A: {{ schema: {{ properties: {{ x-published: true }} }} }} }} }}\n",
+        PUBLISHED
+    );
+    let (output, _) = output_and_warnings(&yaml, &remove_markers(&["x-published"]));
+    assert!(output.contains("x-published: true"), "{}", output);
+}
+
+#[test]
+fn the_parents_of_a_used_tag_are_kept() {
+    let yaml = "
+tags:
+- { name: top }
+- { name: middle, parent: top }
+- { name: used, parent: middle }
+- { name: unused, parent: top }
+paths:
+  /a:
+    get: { x-published: true, tags: [used], responses: {} }
+";
+    let (output, _) = output_and_warnings(yaml, &only_marked("x-published"));
+    let output = serde_yaml::from_str::<serde_json::Value>(&output).unwrap();
+    let tags = output["tags"].as_array().unwrap();
+    let names = tags.iter().map(|tag| &tag["name"]).collect::<Vec<_>>();
+    assert_eq!(names, ["top", "middle", "used"]);
+}
+
+#[test]
+fn names_in_older_schema_keywords_are_not_keywords() {
+    let yaml = "
+webhooks:
+  made:
+    post:
+      x-published: true
+      requestBody:
+        content:
+          a/b:
+            schema:
+              definitions: { value: { $ref: '#/components/schemas/Cat' } }
+              dependencies: { default: { $ref: '#/components/schemas/Dog' } }
+              $dynamicRef: '#/components/schemas/Fox'
+components:
+  schemas:
+    Cat: { type: string }
+    Dog: { type: string }
+    Fox: { type: string }
+    Owl: { type: string }
+";
+    let Compiled { api, .. } = compile(yaml, &only_marked("x-published")).unwrap();
+    let names = api.components.schemas.keys().collect::<Vec<_>>();
+    assert_eq!(names, ["Cat", "Dog", "Fox"]);
 }
 
 #[test]
@@ -636,6 +790,10 @@ fn only_marked_fails_on_a_reference_that_it_cannot_follow() {
         ("{ $ref: '#gizmo' }", "refers to `#gizmo`"),
         ("{ $dynamicRef: '#node' }", "refers to `#node`"),
         ("{ $interface: Widget }", "has `$interface`"),
+        (
+            "{ $ref: '#/components/schemas' }",
+            "refers to `#/components/schemas`",
+        ),
     ] {
         let yaml = format!(
             "webhooks: {{ made: {{ post: {{ x-published: true, requestBody: {{ content: {{ a/b: {{ schema: {} }} }} }} }} }} }}",
@@ -658,6 +816,27 @@ fn only_marked_fails_on_a_reference_that_it_cannot_follow() {
             PUBLISHED, schema
         );
         compile(&unused, &only_marked("x-published")).unwrap();
+    }
+}
+
+#[test]
+fn only_marked_fails_on_an_anchor_in_a_mapping_or_a_link() {
+    for (content, location) in [
+        (
+            "{ a/b: { schema: { discriminator: { propertyName: a, mapping: { d: '#dog' } } } } }",
+            "schema.discriminator.mapping.d` refers to `#dog`",
+        ),
+        (
+            "{ a/b: { encoding: { a: { headers: { b: { links: { n: { operationRef: '#dog' } } } } } } } }",
+            "links.n` refers to `#dog`",
+        ),
+    ] {
+        let yaml = format!(
+            "webhooks: {{ made: {{ post: {{ x-published: true, requestBody: {{ content: {} }} }} }} }}",
+            content
+        );
+        let error = error(&yaml, &only_marked("x-published"));
+        assert!(error.contains(location), "{}", error);
     }
 }
 

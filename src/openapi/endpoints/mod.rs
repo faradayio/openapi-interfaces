@@ -6,7 +6,8 @@
 //!   components and tags that they use.
 //! - `--remove-marker KEY` keeps every endpoint and removes only `KEY`.
 //!
-//! An endpoint is an operation in `paths` or `webhooks`.
+//! An endpoint is an operation in `paths` or `webhooks`. This includes each of the
+//! `additionalOperations` of a webhook.
 //!
 //! - `select` checks the markers and removes endpoints, before we transpile.
 //! - `prune` removes what the remaining endpoints do not use, after we transpile.
@@ -45,7 +46,7 @@ impl FromStr for MarkerKey {
             Ok(MarkerKey(key.to_owned()))
         } else {
             Err(format_err!(
-                "a marker must be a key that starts with `x-`, like `x-published`"
+                "a marker must be `x-` and then a name with no spaces or `=`, like `x-published`"
             ))
         }
     }

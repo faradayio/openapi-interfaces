@@ -6,7 +6,7 @@ use serde_json::Value;
 
 /// One step in a path through the document.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) enum Segment {
+enum Segment {
     /// A key in a mapping.
     Key(String),
     /// An index in a list.
@@ -15,9 +15,34 @@ pub(super) enum Segment {
 
 /// Where a part is in the document, such as `components.schemas.Widget`.
 #[derive(Clone, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
-pub(super) struct Path(pub(super) Vec<Segment>);
+pub(super) struct Path(Vec<Segment>);
+
+/// The top-level keys that hold endpoints.
+pub(super) const ENDPOINT_SECTIONS: [&str; 2] = ["paths", "webhooks"];
 
 impl Path {
+    /// Is this the path of the whole document?
+    pub(super) fn is_root(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Is this path in `paths` or `webhooks`?
+    pub(super) fn is_in_endpoints(&self) -> bool {
+        matches!(
+            self.0.first(),
+            Some(Segment::Key(section)) if ENDPOINT_SECTIONS.contains(&section.as_str())
+        )
+    }
+
+    /// Is this the path of `components` or of a whole section of it, such as
+    /// `components.schemas`?
+    pub(super) fn holds_components(&self) -> bool {
+        matches!(
+            self.0.as_slice(),
+            [Segment::Key(c)] | [Segment::Key(c), _] if c == "components"
+        )
+    }
+
     /// Build a path from keys.
     pub(super) fn of(keys: &[&str]) -> Path {
         Path(keys.iter().map(|k| Segment::Key((*k).to_owned())).collect())
