@@ -97,3 +97,26 @@ fn run(opt: &Opt) -> Result<()> {
     }
     Ok(())
 }
+
+/// Tests for the command-line options.
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_marked_is_allowed_once_and_remove_marker_is_repeatable() {
+        let parse = |flag: &str| {
+            Opt::try_parse_from([
+                "openapi-interfaces",
+                "a.yml",
+                flag,
+                "x-a",
+                flag,
+                "x-b",
+            ])
+        };
+        let error = parse("--only-marked").unwrap_err();
+        assert_eq!(error.kind(), clap::error::ErrorKind::ArgumentConflict);
+        assert_eq!(parse("--remove-marker").unwrap().remove_markers.len(), 2);
+    }
+}
