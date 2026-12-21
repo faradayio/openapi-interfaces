@@ -227,6 +227,22 @@ impl Transpile for Operation {
 }
 
 #[test]
+fn output_quotes_a_string_that_looks_like_a_number_with_leading_zeros() {
+    let yaml = r#"
+openapi: 3.1.0
+paths: {}
+components: {}
+info:
+  title: "00001"
+"#;
+    let api = serde_yaml::from_str::<OpenApi>(yaml).unwrap();
+    let mut output = vec![];
+    api.to_writer(&mut output).unwrap();
+    let text = String::from_utf8(output).unwrap();
+    assert!(text.contains("title: '00001'\n"), "{}", text);
+}
+
+#[test]
 fn deserializes_operation_responses_without_refs() {
     let yaml = r#"
 responses:
