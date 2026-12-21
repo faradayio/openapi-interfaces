@@ -4,7 +4,15 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.5.0 - 2026-12-21
+
+### Added
+
+- Stable release. It adds `--filter-by-extension` and `--remove-extension`, which compile one source into several specs. See [`CHANGELOG.md`](https://github.com/faradayio/openapi-interfaces/blob/main/CHANGELOG.md) for all changes since 0.4.0.
+
+### Changed
+
+- See the "Changed" section in 0.5.0-rc.1. The text of the output looks different, and a command-line usage error now exits with 2 instead of 1.
 
 ### Fixed
 
