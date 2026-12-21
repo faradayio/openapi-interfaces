@@ -16,6 +16,7 @@ use std::io;
 use std::path::PathBuf;
 use std::{collections::BTreeMap, fs, path::Path, sync::Arc};
 
+pub mod endpoints;
 pub mod included_files;
 mod interface;
 mod ref_or;

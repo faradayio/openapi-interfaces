@@ -1,6 +1,6 @@
 [package]
 name = "openapi-interfaces"
-version = "0.4.0"
+version = "0.5.0"
 authors = ["Eric Kidd <git@randomhacks.net>"]
 edition = "2018"
 
@@ -25,7 +25,7 @@ json-patch = "0.2.6"
 log = "0.4.14"
 semver = "1.0"
 serde = { version = "1.0.130", features = ["derive"] }
-serde_json = "1.0.68"
+serde_json = "1.0.85"
 serde_with = "1.10.0"
 serde_yaml = "0.9.25"
 termcolor = "1.1.2"

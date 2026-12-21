@@ -4,12 +4,34 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## Unreleased
+## 0.5.0 - 2026-12-21
+
+### Added
+
+- Stable release. It adds `--filter-by-extension` and `--remove-extension`, which compile one source into several specs. See [`CHANGELOG.md`](https://github.com/faradayio/openapi-interfaces/blob/main/CHANGELOG.md) for all changes since 0.4.0.
+
+### Changed
+
+- See the "Changed" section in 0.5.0-rc.1. The text of the output looks different, and a command-line usage error now exits with 2 instead of 1.
+
+### Fixed
+
+- `--filter-by-extension` keeps a security scheme that a `security` requirement names by its path, such as `#/components/securitySchemes/Key`.
+- `--filter-by-extension` keeps a schema that only a `defaultMapping` uses.
+- Both flags treat the `dataValue` of an example as data.
+- The warning for a webhook with a `$ref` names the extension, and says what the flag removes.
+
+## 0.5.0-rc.1 - 2026-12-18
+
+### Added
+
+- `--filter-by-extension KEY` keeps only the endpoints that have `KEY: true`, and the components and tags that they use. `KEY` is a specification extension that you choose, such as `x-published`. An endpoint without `KEY` is an error. See "Compiling one source into several specs" in the README.
+- `--remove-extension KEY` keeps every endpoint and removes only `KEY`.
 
 ### Changed
 
 - Output is written with `serde_yaml` 0.9 instead of 0.8. YAML 1.2 parsers read the same data, but the text looks different. It has single quotes instead of double quotes, and block scalars for multi-line strings. List items are indented to their key. Strings such as `yes`, `no`, `12:30` and `2021-10-05T14:48:00.000Z` are no longer quoted, so YAML 1.1 parsers such as PyYAML read them as other types.
-- A command-line usage error, such as an unknown flag, now exits with 2 instead of 1. An error in the input file still exits with 1. The text of `--help` and of usage errors is also different, because the command line now uses `clap` 4 instead of `structopt`.
+- A command-line usage error, such as an unknown flag, now exits with 2 instead of 1. An error in the input file still exits with 1. The text of `--help` and of usage errors is also different. The command line now uses `clap` 4 instead of `structopt`.
 
 ### Fixed
 
