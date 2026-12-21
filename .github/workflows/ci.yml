@@ -59,6 +59,16 @@ jobs:
       - uses: actions/checkout@v7
         with:
           submodules: recursive
+      # The tag names the release, but `Cargo.toml` sets what `--version` prints.
+      - name: Check that the tag matches Cargo.toml
+        if: ${{ startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          tag_version="${GITHUB_REF_NAME#v}"
+          cargo_version="$(cargo metadata --no-deps --format-version 1 | jq -r '.packages[] | select(.name == "openapi-interfaces") | .version')"
+          if [[ "$tag_version" != "$cargo_version" ]]; then
+            echo "::error file=Cargo.toml::The tag is $GITHUB_REF_NAME, but the version in Cargo.toml is $cargo_version. Set the version in Cargo.toml to $tag_version, commit it, and tag that commit."
+            exit 1
+          fi
       - name: Check source formatting and warnings
         run: |
           cargo fmt -- --check
