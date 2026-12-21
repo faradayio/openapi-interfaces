@@ -103,6 +103,9 @@ impl OpenApi {
     /// Write an OpenAPI file to `writer`.
     pub fn to_writer(&self, writer: &mut dyn io::Write) -> Result<()> {
         writeln!(writer, "# AUTOMATICALLY GENERATED. DO NOT EDIT.")?;
+        // `serde_yaml` 0.9 does not write this line, but 0.8 did, and some
+        // consumers drop the first two lines.
+        writeln!(writer, "---")?;
         serde_yaml::to_writer(writer, self).map_err(|e| e.into())
     }
 }
@@ -224,6 +227,37 @@ impl Transpile for Operation {
             unknown_fields: self.unknown_fields.clone(),
         })
     }
+}
+
+#[test]
+fn output_starts_with_a_header_comment_and_a_document_marker() {
+    let api = OpenApi::from_path(Path::new("examples/example.yml")).unwrap();
+    let mut output = vec![];
+    api.to_writer(&mut output).unwrap();
+    let text = String::from_utf8(output).unwrap();
+    assert!(
+        text.starts_with(
+            "# AUTOMATICALLY GENERATED. DO NOT EDIT.\n---\nopenapi: 3.1.0\n"
+        ),
+        "{}",
+        text
+    );
+}
+
+#[test]
+fn output_quotes_a_string_that_looks_like_a_number_with_leading_zeros() {
+    let yaml = r#"
+openapi: 3.1.0
+paths: {}
+components: {}
+info:
+  title: "00001"
+"#;
+    let api = serde_yaml::from_str::<OpenApi>(yaml).unwrap();
+    let mut output = vec![];
+    api.to_writer(&mut output).unwrap();
+    let text = String::from_utf8(output).unwrap();
+    assert!(text.contains("title: '00001'\n"), "{}", text);
 }
 
 #[test]
