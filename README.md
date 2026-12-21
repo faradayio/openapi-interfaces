@@ -11,14 +11,15 @@ This tool extends [OpenAPI 3.1.0](https://github.com/OAI/OpenAPI-Specification/b
 
 ## Installation
 
-To install the latest version, first make sure you have a Rust toolchain. You
-can [install one using these instructions](https://rustup.rs/). Then run:
+We no longer publish this tool to crates.io. The version there, 0.4.0, is out of date.
+
+Download a binary for Linux or macOS from the [releases page](https://github.com/faradayio/openapi-interfaces/releases).
+
+Or build a release from source. First make sure you have a Rust toolchain. You can [install one using these instructions](https://rustup.rs/). Then run this, with the version you want as the tag:
 
 ```sh
-cargo install -f openapi-interfaces
+cargo install -f --locked --git https://github.com/faradayio/openapi-interfaces --tag v0.5.0 openapi-interfaces
 ```
-
-We will provide binaries at some point.
 
 ## Usage
 
