@@ -16,7 +16,8 @@ use crate::openapi::OpenApi;
 /// Remove each component and tag in `api` that no endpoint uses, directly or
 /// through another component. `api` must be transpiled.
 ///
-/// Fails if what we keep refers to an endpoint that is not in `api`.
+/// Fails if what we keep refers to an endpoint that is not in `api`, or has a
+/// reference that we cannot follow.
 pub(super) fn remove_unused(api: &mut OpenApi) -> Result<()> {
     let doc = serde_json::to_value(&*api)?;
     let references = collect_references(&doc);

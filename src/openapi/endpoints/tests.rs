@@ -864,6 +864,104 @@ fn filter_by_extension_fails_on_an_anchor_in_a_mapping_or_a_link() {
 }
 
 #[test]
+fn the_warning_for_a_webhook_with_a_ref_names_the_extension() {
+    let yaml = "
+webhooks:
+  made:
+    $ref: '#/components/pathItems/P'
+    post: { x-published: true }
+components: { pathItems: { P: { put: {} } } }
+";
+    let (_, warnings) = output_and_warnings(yaml, &filter_by_extension("x-published"));
+    assert_eq!(
+        warnings,
+        ["`webhooks.made` has a `$ref`, which cannot have `x-published`, so `--filter-by-extension` removes the `$ref`. To keep the methods that it refers to, write them in `webhooks.made`."]
+    );
+}
+
+#[test]
+fn a_method_that_we_do_not_know_is_an_endpoint() {
+    let yaml = "
+webhooks:
+  made:
+    query: { x-published: true }
+    search: { x-published: false }
+";
+    let (output, _) = output_and_warnings(yaml, &filter_by_extension("x-published"));
+    assert!(output.contains("query") && !output.contains("search"));
+
+    let without = "webhooks: { made: { query: {} } }";
+    assert!(error(without, &filter_by_extension("x-published"))
+        .contains("`webhooks.made.query` has no `x-published`"));
+}
+
+#[test]
+fn a_security_requirement_can_name_a_scheme_by_its_path() {
+    let yaml = "
+webhooks:
+  made:
+    post:
+      x-published: true
+      security: [{ '#/components/securitySchemes/Used': [], named: [] }]
+components:
+  securitySchemes: { Used: { type: http }, named: { type: http }, Unused: { type: http } }
+";
+    let (output, _) = output_and_warnings(yaml, &filter_by_extension("x-published"));
+    let output = serde_yaml::from_str::<serde_json::Value>(&output).unwrap();
+    let schemes = output["components"]["securitySchemes"].as_object().unwrap();
+    assert_eq!(schemes.keys().collect::<Vec<_>>(), ["Used", "named"]);
+
+    let anchor = yaml.replace("#/components/securitySchemes/Used", "#used");
+    assert!(error(&anchor, &filter_by_extension("x-published"))
+        .contains("`webhooks.made.post.security[0]` refers to `#used`"));
+}
+
+#[test]
+fn the_default_mapping_of_a_discriminator_is_a_reference() {
+    for target in ["Other", "'#/components/schemas/Other'"] {
+        let schema = format!(
+            "{{ discriminator: {{ propertyName: a, defaultMapping: {} }} }}",
+            target
+        );
+        let yaml = format!(
+            "webhooks: {{ made: {{ post: {{ x-published: true, requestBody: {{ content: {{ a/b: {{ schema: {} }} }} }} }} }} }}
+components: {{ schemas: {{ Other: {{ type: string }}, Unused: {{ type: string }} }} }}",
+            schema
+        );
+        let Compiled { api, .. } =
+            compile(&yaml, &filter_by_extension("x-published")).unwrap();
+        let names = api.components.schemas.keys().collect::<Vec<_>>();
+        assert_eq!(names, ["Other"], "{}", target);
+    }
+}
+
+#[test]
+fn the_data_value_of_an_example_is_data() {
+    let yaml = "
+tags: [{ name: hidden }]
+webhooks:
+  made:
+    post:
+      x-published: true
+      requestBody:
+        content:
+          a/b:
+            examples:
+              one:
+                dataValue: { x-published: true, $ref: '#widget', tags: [hidden] }
+";
+    for flags in [
+        filter_by_extension("x-published"),
+        remove_extensions(&["x-published"]),
+    ] {
+        let (output, _) = output_and_warnings(yaml, &flags);
+        assert_eq!(output.matches("x-published: true").count(), 1);
+    }
+    let (output, _) = output_and_warnings(yaml, &filter_by_extension("x-published"));
+    assert!(!output.contains("name: hidden"), "{}", output);
+}
+
+#[test]
 fn extension_keys_must_start_with_x() {
     for key in ["published", "", "x-", "X-published", "x-published=true"] {
         assert!(key.parse::<super::ExtensionKey>().is_err(), "{:?}", key);

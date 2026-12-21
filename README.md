@@ -168,6 +168,6 @@ It is also an error if an endpoint in the output has a link to an endpoint that 
 More details:
 
 - A webhook follows the same rules as an endpoint in `paths`. Each operation in the `additionalOperations` of a webhook is an endpoint, and needs its own `KEY`. A `$ref` in a webhook cannot have `KEY`, so `--filter-by-extension` removes it with a warning.
-- `--filter-by-extension` does not change the other top-level parts of the spec, such as `info` and `servers`. It also does not change `x-` keys, or look for references inside them.
+- `--filter-by-extension` does not change the other top-level parts of the spec, such as `info` and `servers`. It also does not change other `x-` keys, or look for references inside them.
 - `--filter-by-extension` follows references such as `#/components/schemas/Widget`. A reference to an anchor, such as `#widget`, is an error. If a reference starts with a file name or a URL, `--filter-by-extension` ignores it, even if it names the same file.
 - If a schema has a `discriminator`, list its subtypes in `oneOf` or `mapping`. `--filter-by-extension` does not find a subtype that only refers to its parent with `allOf`.

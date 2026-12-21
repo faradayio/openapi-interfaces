@@ -22,23 +22,27 @@ pub(super) fn collect_references(doc: &Value) -> Vec<Reference> {
             references.extend(target.map(|target| Reference { from, target }));
         }
         for (from, text) in mapping_values(path, part) {
-            let target = mapping_path(text);
+            let target = name_or_ref_path("schemas", text);
             references.extend(target.map(|target| Reference { from, target }));
         }
-        references.extend(security_references(path, part));
+        for (from, text) in security_schemes(path, part) {
+            let target = name_or_ref_path("securitySchemes", text);
+            references.extend(target.map(|target| Reference { from, target }));
+        }
     });
     references
 }
 
 /// Find the text of every reference that `part`, which is at `path`, holds itself.
-/// Each comes with the path of the part that holds it. Security requirements have
-/// names and not references, so this does not include them.
+/// Each comes with the path of the part that holds it. In a discriminator or a
+/// security requirement, the text can be the name of a component.
 pub(super) fn reference_texts<'a>(
     path: &Path,
     part: &'a Map<String, Value>,
 ) -> Vec<(Path, &'a str)> {
     let mut texts = reference_keywords(path, part);
     texts.extend(mapping_values(path, part));
+    texts.extend(security_schemes(path, part));
     texts
 }
 
@@ -54,35 +58,42 @@ fn reference_keywords<'a>(
         .collect()
 }
 
-/// The values of the discriminator mapping in `part`.
+/// The values of `mapping` and `defaultMapping` in the discriminator of `part`.
 fn mapping_values<'a>(
     path: &Path,
     part: &'a Map<String, Value>,
 ) -> Vec<(Path, &'a str)> {
-    let mapping_at = path.key("discriminator").key("mapping");
-    part.get("discriminator")
-        .and_then(|discriminator| discriminator.get("mapping"))
-        .and_then(Value::as_object)
+    let discriminator = match part.get("discriminator") {
+        Some(Value::Object(discriminator)) => discriminator,
+        _ => return vec![],
+    };
+    let discriminator_at = path.key("discriminator");
+    let mapping_at = discriminator_at.key("mapping");
+    let mapping = discriminator.get("mapping").and_then(Value::as_object);
+    let mut values = mapping
         .into_iter()
         .flatten()
         .filter_map(|(name, text)| Some((mapping_at.key(name), text.as_str()?)))
-        .collect()
+        .collect::<Vec<_>>();
+    let default = discriminator.get("defaultMapping").and_then(Value::as_str);
+    values.extend(default.map(|text| (discriminator_at.key("defaultMapping"), text)));
+    values
 }
 
-/// The security schemes that the security requirements of `part` name.
-fn security_references(path: &Path, part: &Map<String, Value>) -> Vec<Reference> {
-    let mut references = vec![];
+/// The security schemes that the security requirements of `part` use.
+fn security_schemes<'a>(
+    path: &Path,
+    part: &'a Map<String, Value>,
+) -> Vec<(Path, &'a str)> {
+    let mut schemes = vec![];
     let requirements = part.get("security").and_then(Value::as_array);
     let security_at = path.key("security");
     for (index, requirement) in requirements.into_iter().flatten().enumerate() {
         for scheme in requirement.as_object().into_iter().flat_map(Map::keys) {
-            references.push(Reference {
-                from: security_at.index(index),
-                target: Path::component_of("securitySchemes", scheme),
-            });
+            schemes.push((security_at.index(index), scheme.as_str()));
         }
     }
-    references
+    schemes
 }
 
 /// A local `$ref` value, as a path. Returns `None` for a reference to another
@@ -121,13 +132,13 @@ fn hex_digit(byte: u8) -> Option<u8> {
     char::from(byte).to_digit(16).map(|digit| digit as u8)
 }
 
-/// A discriminator mapping value, which may be a `$ref` value or a bare schema
-/// name, as a path. A file name such as `dog.json` looks like a schema name, so
+/// The path of a component in `components.<section>`. `text` can be a `$ref` value or
+/// the name of the component. A file name such as `dog.json` looks like a name, so
 /// the path may not exist.
-fn mapping_path(target: &str) -> Option<Path> {
-    if target.contains('#') {
-        ref_path(target)
+fn name_or_ref_path(section: &str, text: &str) -> Option<Path> {
+    if text.contains('#') {
+        ref_path(text)
     } else {
-        Some(Path::component_of("schemas", target))
+        Some(Path::component_of(section, text))
     }
 }

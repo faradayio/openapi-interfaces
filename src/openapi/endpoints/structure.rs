@@ -12,8 +12,6 @@ pub(super) enum Kind {
     Components,
     /// A Link Object, where `parameters` and `requestBody` are data.
     Link,
-    /// A mapping whose keys are names that the author chose. It is not a part.
-    Names,
     /// Any other part, such as an operation, a schema or an interface.
     Other,
 }
@@ -28,8 +26,9 @@ enum Holds {
     NamedParts(Kind),
     /// Like `NamedParts`, but each part is a schema, which can be a boolean.
     NamedSchemas,
-    /// Like `NamedParts`, but OpenAPI defines the names, such as status codes. So
-    /// `x-` keys are also allowed, and they are not names.
+    /// Like `NamedParts`, but OpenAPI limits what a name can be, such as a status
+    /// code or a path that starts with `/`. So `x-` keys are also allowed, and they
+    /// are not names.
     KeyedParts,
     /// A mapping from names to Example Objects, or a list of data.
     Examples,
@@ -51,9 +50,13 @@ fn holds(kind: Kind, key: &str) -> Holds {
 
         (Kind::Link, "parameters" | "requestBody") => Data,
 
-        // `value` is the data of an Example Object. The keys of a security
-        // requirement are names, and it has no parts.
-        (_, "const" | "default" | "enum" | "example" | "security" | "value") => Data,
+        // `value` and `dataValue` are the data of an Example Object. The keys of a
+        // security requirement are names, and it has no parts.
+        (
+            _,
+            "const" | "dataValue" | "default" | "enum" | "example" | "security"
+            | "value",
+        ) => Data,
         // Mappings from names to text.
         (_, "dependentRequired" | "mapping" | "scopes") => Data,
         (_, "examples") => Examples,
@@ -80,15 +83,28 @@ fn holds(kind: Kind, key: &str) -> Holds {
     }
 }
 
-/// A function to call on the kind and path of a part, and the part.
-type Visitor<'v, 'a> = dyn FnMut(Kind, &Path, &'a Map<String, Value>) + 'v;
+/// What a mapping that we visit is.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Visited {
+    /// A part. Its keys are keywords or `x-` keys. In `paths` and `responses`, they
+    /// are also paths and status codes.
+    Part(Kind),
+    /// A mapping from names that the author chose to parts that must be mappings.
+    Names,
+}
 
-/// Call `visit` on the kind and path of every part of `doc`. A part is a
-/// mapping whose keys are keywords or `x-` keys, not names that the author chose.
-pub(super) fn visit_parts<'a>(doc: &'a Value, visit: &mut Visitor<'_, 'a>) {
-    let mut visit_if_part = |kind: Kind, path: &Path, part| {
-        if kind != Kind::Names {
-            visit(kind, path, part);
+/// A function to call on each mapping that we visit, and its path.
+type Visitor<'v, 'a> = dyn FnMut(Visited, &Path, &'a Map<String, Value>) + 'v;
+
+/// A function to call on the kind and path of a part, and the part.
+type PartVisitor<'v, 'a> = dyn FnMut(Kind, &Path, &'a Map<String, Value>) + 'v;
+
+/// Call `visit` on the kind and path of every part of `doc`. A mapping whose keys
+/// are names that the author chose, such as `webhooks`, is not a part.
+pub(super) fn visit_parts<'a>(doc: &'a Value, visit: &mut PartVisitor<'_, 'a>) {
+    let mut visit_if_part = |visited: Visited, path: &Path, mapping| {
+        if let Visited::Part(kind) = visited {
+            visit(kind, path, mapping);
         }
     };
     visit_part(Kind::Other, &Path::default(), doc, &mut visit_if_part);
@@ -105,8 +121,9 @@ pub(super) fn visit_key<'a>(
     visit: &mut dyn FnMut(&Path, &'a Value),
 ) {
     let mut visit_mapping =
-        |kind: Kind, path: &Path, mapping: &'a Map<_, _>| match mapping.get(key) {
-            Some(value) if kind != Kind::Names || !value.is_object() => {
+        |visited: Visited, path: &Path, mapping: &'a Map<_, _>| match mapping.get(key)
+        {
+            Some(value) if visited != Visited::Names || !value.is_object() => {
                 visit(path, value)
             }
             _ => {}
@@ -114,9 +131,8 @@ pub(super) fn visit_key<'a>(
     visit_part(Kind::Other, &Path::default(), doc, &mut visit_mapping);
 }
 
-/// Call `visit` on `node`, which is at `path`, and on every part below it. Also
-/// call it on each mapping from names to parts that must be mappings, with
-/// `Kind::Names`.
+/// Call `visit` on `node`, which is at `path`, and on every part and every
+/// mapping of names below it.
 fn visit_part<'a>(
     kind: Kind,
     path: &Path,
@@ -133,18 +149,18 @@ fn visit_part<'a>(
         }
         _ => return,
     };
-    visit(kind, path, part);
+    visit(Visited::Part(kind), path, part);
     for (key, value) in part {
         let path = path.key(key);
         match (holds(kind, key), value) {
             (Holds::Data, _) => {}
             (Holds::Examples, Value::Object(examples)) => {
-                visit(Kind::Names, &path, examples);
+                visit(Visited::Names, &path, examples);
                 visit_each(Kind::Other, &path, examples, visit);
             }
             (Holds::Examples, _) => {}
             (Holds::KeyedParts, Value::Object(parts)) => {
-                visit(Kind::Other, &path, parts);
+                visit(Visited::Part(Kind::Other), &path, parts);
                 for (key, part) in parts.iter().filter(|(k, _)| !k.starts_with("x-")) {
                     visit_part(Kind::Other, &path.key(key), part, visit);
                 }
@@ -153,7 +169,7 @@ fn visit_part<'a>(
                 visit_part(Kind::Other, &path, value, visit);
             }
             (Holds::NamedParts(kind), Value::Object(parts)) => {
-                visit(Kind::Names, &path, parts);
+                visit(Visited::Names, &path, parts);
                 visit_each(kind, &path, parts, visit);
             }
             (Holds::NamedSchemas, Value::Object(schemas)) => {
